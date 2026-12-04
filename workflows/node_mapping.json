@@ -1,0 +1,16 @@
+{
+  "prompt_node": "6",
+  "seed_node": "20",
+  "image_input_nodes": [
+    "26",
+    "27"
+  ],
+  "output_node": "25",
+  "width_node": "8",
+  "height_node": "8",
+  "resolution_node": "18",
+  "prompt_input": "value",
+  "seed_input": "noise_seed",
+  "image_input": "image",
+  "notes": "由 scripts/frontend_to_api.py 依据 GET /object_info 实测生成，节点 ID 全部来自真实 API 工作流。提示词写在 6（PrimitiveStringMultiline.value），经开关节点 16 直连文本编码器；Enhance prompt 开关为 9=False（保持关闭，Qwen3-VL 重写器会改写 PCB 提示词）。出图尺寸跟随 26（LoadImage image 1）的宽高比，总像素由节点 18 的 resolution 控制（≈resolution×resolution 像素）。8（EmptyLatentImage）的 width/height 只在\"Custom output size\"（节点 30）打开时生效，当前关闭，属预留；客户端仍按参考图宽高比写入，便于日后切换。注意：ComfyClient.generate 会用 config.image.preview_max_pixels / final_max_pixels 覆盖节点 18 的 resolution（1MP → 992，2MP → 1408），文件里的 1024 / 1536 是「直接把这个 JSON 提交给 /prompt」时的默认值。输出节点 25（SaveImage，filename_prefix='viggle_turbo/edit'）。finalize 工作流与 edit 同图，仅 resolution 与 filename_prefix 不同（见 workflows/workflow_variants.json）。"
+}

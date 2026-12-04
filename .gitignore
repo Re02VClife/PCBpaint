@@ -1,0 +1,25 @@
+# 虚拟环境与缓存
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# 运行产物
+logs/
+projects/*
+!projects/.gitkeep
+tmp/
+*.tmp
+
+# 基准测试的生成结果（只提交输入图 bench/images/）
+bench/out/
+
+# 大文件与外部工作流（按需提交）
+workflows/*.png
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

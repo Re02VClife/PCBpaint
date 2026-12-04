@@ -1,0 +1,159 @@
+# PCB Art Automation 配置
+# 所有相对路径都相对于本文件所在目录（仓库根）。
+
+app:
+  name: pcb-art-automation
+  version: 1.0.0
+  language: zh-CN
+
+workspace:
+  root: ./projects
+  logs: ./logs
+
+comfyui:
+  base_url: http://127.0.0.1:8188
+  timeout: 900
+  poll_interval: 2
+
+  workflows:
+    edit: ./workflows/qwen_image_edit_api.json
+    finalize: ./workflows/qwen_image_finalize_api.json
+
+  node_mapping: ./workflows/node_mapping.json
+
+image:
+  preview_max_pixels: 1000000
+  final_max_pixels: 2000000
+  preserve_original: true
+
+board:
+  width_mm: 54
+  height_mm: 86
+  # 工作分辨率。300dpi 时 54mm 板只有 638px 宽，头发高光带、眼白这类
+  # 5~8px 的细节会被抗锯齿像素切碎；500dpi 后画布 1063x1693，同样的
+  # 细节有 8~14px，量化能稳定连成片。EDA 用 mil 几何，与 dpi 无关。
+  dpi: 542
+  units: mil
+  origin: top_left
+
+  # ---- V1.1 Gate D：可制造性判据（这些是闸门阈值，不是建议值）----
+  # 板边到铜的最小距离。JLCPCB 两层板能力值；换板厂/工艺要同步这里的来源。
+  copper_edge_clearance_mm: 0.30
+  # 最小特征。5 mil = 0.127 mm。
+  min_feature_mil: 5.0
+  # 窄于最小特征的部分，按**面积**算不得超出的比例（0.01 = 1%）。
+  max_narrow_area_ratio: 0.01
+  # 边界策略：每个项目必须显式选一种，否则 Gate D 判 FAIL。
+  #   leave_margin          艺术铜区内缩，保证 copper_edge_clearance_mm
+  #   non_copper_bleed      背景/装饰出血，但铜不越安全边界
+  #   manufacturing_waiver  铜确实要贴边，且已有书面豁免（需填 waiver_note）
+  #   require_explicit_choice  还没选 → 不允许通过
+  edge_strategy: require_explicit_choice
+  waiver_note: ""
+
+gates:
+  # Gate C：Gerber 坐标落在板框内的容差（mm）
+  gerber_bbox_tolerance_mm: 0.01
+
+palette:
+  white: "#F5F3ED"
+  red_purple: "#A34A82"
+  black_purple: "#292333"
+  gold: "#D9A43B"
+
+quantize:
+  # Lab 距离超过该值的像素视为不确定（抗锯齿边缘/杂色）
+  max_distance: 45
+  boundary_majority: true
+  boundary_window: 3
+
+texture:
+  # 默认关闭。原因（2026-11-30 实测）：排线纹理把紫色铜层切成大量细长孔洞，
+  # 矢量化后 SVG 从 ~7KB 涨到 ~58KB、子路径 56 条，并触发一处自交。
+  # 工艺上"破开大面积实心铜"更该由 EDA 侧解决（pcb.fill.create 支持
+  # fillMode=mesh），而不是在图像层打点。
+  # 想看纹理效果时把 enabled 改成 true，并预期几何复杂度大幅上升。
+  enabled: false
+  halftone_pitch_mm: 1.2
+  halftone_dot_mm: 0.5
+  # 只对"大面积实心铜"破开。不要加 black_purple（负空间不落层，打点没有
+  # 物理意义），不要加 white（丝印是文字与线条，网点会啃坏笔画）。
+  layers:
+    - red_purple
+
+pipeline:
+  # flat = 四阶平涂（会做开运算清细节，适合几何/剪影型图）
+  # lineart = 保细节（不做开运算，碎片多但接近原画；丝印层一次导入，没问题）
+  # exact = **原样直转**：只做颜色分离，开闭运算/填孔/孤立块过滤/加粗/
+  #   轮廓简化全部关掉；小孤岛改为"整块并给最近邻"而不是删掉。
+  #
+  # 什么时候用 exact：输入本来就是干净的四色图（Qwen 按四色提示词生成的成品）。
+  # 实测（2026-12-03，03_liz 生成图）：
+  #   flat  → 与理想四色一致 97.28%，碎片 429
+  #   exact → 与理想四色一致 99.45%，碎片 522
+  #   细节差别很明显：flat 会把眼睛糊成黑块、领结断掉、冒杂点。
+  #
+  # 代价（同一张图，窄于 5mil 的面积占比）：
+  #   flat  白 0.26% / 紫 0.25% / 金 0.91%
+  #   exact 白 0.92% / 紫 0.91% / 金 1.51%   ← 金色超 Gate D 的 1%
+  # 保真与可制造是正面冲突：要 exact 就得接受更多窄特征，或改图/改板厂规则。
+  style: exact
+  # 丝印「明度网点」：把白色区按明度分三档（实心 / 网点 / 45° 排线擦除），
+  # 用网点疏密表现浅阴影，把 4 级纯色扩成更多视觉灰度。
+  #
+  # **2026-12-03 关掉**。实测（project_002，542dpi）它只留最亮的 22% 实心，
+  # 其余 78% 打网点或直接挖掉，白层从 29.5% 掉到 17.4%（-12pp），
+  # 脸和手从浅色块糊成网点+排线，眼睛被吃成黑斑。
+  # 关掉后与「理想四色」（只量化不清理）的像素一致率从 84.8% 升到 95.9%，
+  # 而且白层「窄于 5mil 的面积占比」反而从 0.70% 降到 0.15%——网点本身
+  # 就在制造大量不可制造的细结构。对照图见
+  # projects/project_002/previews/cmp_detail.png。
+  # 想要灰度层次就把这里改回 true，但要接受脸部的网点化。
+  tonal_screen: false
+  # 线宽补偿（mm）：所有可制造图层统一加粗。板厂蚀刻是侧蚀，会吃掉一部分线宽，
+  # 设计端加粗是行业常规；也顺手把低于制造极限的细线抬进可制造区间。
+  min_line_mm: 0.35
+  # 描边内缩（mm）：加粗之后再向内收，腾出深色缝隙。
+  # 加粗与腾缝在固定画布上是零和的：净线宽变化 ≈ line_gain - 2×outline_inset。
+  # 实测 0.2mm 反而更糟：紫色层膨胀把白色高光带和手指缝一起挤掉，整只手更糊。
+  # 加粗是零和的，0.1 - 2×0.16 = -0.22mm 净内缩，换来缝宽 +0.32mm —— 这才是
+  # 让手指分开的那个方向。真要更粗，得先减少图形细节量，而不是硬膨胀。
+  outline_inset_mm: 0.0
+  # 铜层最小孤立面积（mm²）。实测嘉立创对大量游离铜岛没问题（几万个网点都能导），
+  # 所以这里放开到与丝印同级，不再为了"少几次调用"丢细节。
+  copper_min_island_mm2: 0.1
+
+validation:
+  min_feature_mm: 0.25
+  min_gap_mm: 0.20
+  # 丝印层的最小孤立面积。人物图的小细节（花瓣、眼白高光、发丝端点）都在
+  # 0.05~0.5mm² 之间，收太紧会把它们全清掉、人物变成剪影。
+  # 丝印是"整个 SVG 一次导入"，碎一点无所谓；铜层另有 copper_min_island_mm2。
+  min_island_mm2: 0.1
+  # 连通块数量上限。实测嘉立创能吃过万级游离铜岛（用户实测几万网点无碍），
+  # 而且丝印层是整块 SVG 一次导入，碎片数不是制造瓶颈，只是"图被切碎"的信号。
+  # 放到 5000：真正的超碎（>5000）才提示，避免把网点/排线误判成失败。
+  max_fragments: 5000
+
+eda:
+  provider: easyeda-agent
+  document_strategy: new
+  drawing_mode: batch
+
+  dry_run_required: true
+  readback_required: true
+  save_required: true
+  reload_required: true
+
+  allow_debug_js: false
+
+  # 目标工程 / PCB 文档。留空表示由项目级 project.json 指定，
+  # CLI 调用时必须显式传 --project / --doc，禁止猜测。
+  project: ""
+  document: ""
+  window: ""
+
+approval:
+  require_preview_approval: true
+  require_layer_approval: true
+  require_eda_preflight: true

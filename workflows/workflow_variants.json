@@ -1,0 +1,38 @@
+{
+  "说明": "两个 API 工作流是同一张图的两种客户端配置。差异同时写在文件内（节点 18 / 25 的 _meta.description，实测 ComfyUI 的 /prompt 会原样接受 _meta 里的自定义字段），这里再给一份机器可读的版本。注意：顶层不能加注释键——ComfyUI 会把每个顶层键当成节点，报 “class_type missing”。",
+  "shared": {
+    "source_frontend": "E:/comfyui/ComfyUI/user/default/workflows/Qwen-Image-2.1 极速6步-图像编辑.json",
+    "converter": "scripts/frontend_to_api.py",
+    "graph": "30 个 API 节点（前端 31 个节点，去掉 1 个 MarkdownNote）",
+    "steps": 6,
+    "sampler": "euler + BasicGuider（CFG 关）+ ViggleTurboSigmas 1.0/0.9375/0.875/0.75/0.5/0.25",
+    "lora": "Qwen-Image-2.1-viggle-turbo-v0.3-6step-lora-r128.safetensors，strength=1.0（未合并）",
+    "enhance_prompt": "关闭（节点 9 = false）：Qwen3-VL 重写器会改写 PCB 提示词，禁止开启",
+    "custom_output_size": "关闭（节点 30 = false）：出图尺寸跟随参考图 1（节点 26）的宽高比",
+    "output_size_rule": "总像素 ≈ resolution × resolution（节点 18 的 resolution 控件），宽高比取参考图 1，内部会按 32 对齐"
+  },
+  "differences": [
+    {
+      "节点": "18",
+      "class_type": "TextEncodeQwenImage21",
+      "input": "resolution",
+      "edit": 1024,
+      "finalize": 1536,
+      "原因": "终稿要更高分辨率（≈1MP → ≈2.3MP）；由 ComfyClient.generate(mode='finalize') 按 config.image.final_max_pixels 再覆盖一次"
+    },
+    {
+      "节点": "25",
+      "class_type": "SaveImage",
+      "input": "filename_prefix",
+      "edit": "viggle_turbo/edit",
+      "finalize": "pcb_art/finalize",
+      "原因": "ComfyUI 输出目录里区分预览图与终稿，方便事后追溯"
+    }
+  ],
+  "客户端侧": {
+    "resolution_override": "ComfyClient.generate(mode='edit') 用 config.image.preview_max_pixels=1000000 → resolution 992；(mode='finalize') 用 final_max_pixels=2000000 → resolution 1408。文件里的 1024 / 1536 是直接提交 JSON 时的默认值。",
+    "width_height": "节点 8（EmptyLatentImage）的 width/height 只有在 Custom output size 打开时才生效；ComfyClient 仍会按参考图 1 的宽高比与 max_pixels 写一份（32 对齐），供日后切换使用",
+    "seed": "两图共用 seed 注入逻辑：RandomNoise（节点 20）的 noise_seed；control_after_generate 这类前端参数会被剔除",
+    "image_refs": "参考图依次写入 LoadImage 节点 26（image 1，决定构图与宽高比）、27（image 2，可选）；只给 1 张时节点 27 会被摘掉"
+  }
+}

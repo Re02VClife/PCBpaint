@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pcb-art-automation/layer_manifest.schema.json",
+  "title": "PCB Art Layer Manifest",
+  "description": "视觉图层到 PCB 制造语义的唯一映射凭据。EDA 阶段只按本文件的 eda 块执行，不做二次判断。",
+  "type": "object",
+  "required": ["version", "generated_at", "board", "canvas", "palette", "layers", "validation"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "string" },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "board": {
+      "type": "object",
+      "required": ["width_mm", "height_mm", "dpi", "units"],
+      "additionalProperties": false,
+      "properties": {
+        "width_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "height_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "dpi": { "type": "integer", "minimum": 1 },
+        "units": { "enum": ["mil", "mm"] }
+      }
+    },
+    "canvas": {
+      "type": "object",
+      "required": ["width_px", "height_px", "origin"],
+      "additionalProperties": false,
+      "properties": {
+        "width_px": { "type": "integer", "minimum": 1 },
+        "height_px": { "type": "integer", "minimum": 1 },
+        "origin": { "const": "top_left" }
+      }
+    },
+    "palette": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "image": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "layers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "type", "png", "svg", "color", "eda"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "type": {
+            "enum": ["silkscreen", "copper", "negative_space"]
+          },
+          "role": { "type": "string" },
+          "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+          "png": { "type": "string" },
+          "svg": { "type": ["string", "null"] },
+          "sha256": {
+            "type": "object",
+            "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+          },
+          "stats": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "pixels": { "type": "integer", "minimum": 0 },
+              "coverage": { "type": "number", "minimum": 0, "maximum": 1 },
+              "fragments": { "type": "integer", "minimum": 0 },
+              "contours": { "type": "integer", "minimum": 0 },
+              "vertices": { "type": "integer", "minimum": 0 },
+              "min_feature_mm": { "type": "number", "minimum": 0 }
+            }
+          },
+          "eda": {
+            "type": "object",
+            "required": ["supported", "action", "target"],
+            "additionalProperties": false,
+            "properties": {
+              "supported": {
+                "type": "boolean",
+                "description": "是否存在真实可用的 typed action。false 表示该层在当前工具链下无法制造，必须向用户如实报告。"
+              },
+              "action": {
+                "type": ["string", "null"],
+                "description": "easyeda-agent 的 typed action 名或 CLI 子命令，例如 pcb.silk.import_svg"
+              },
+              "target": {
+                "type": ["string", "null"],
+                "description": "目标 PCB 层，例如 TOP_SILKSCREEN / TOP_COPPER。null 表示不落层。"
+              },
+              "layer_id": { "type": ["integer", "null"] },
+              "notes": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "required": ["alignment", "dimensions", "geometry", "manufacturing_rules"],
+      "additionalProperties": true,
+      "properties": {
+        "alignment": { "type": "boolean" },
+        "dimensions": { "type": "boolean" },
+        "geometry": { "type": "boolean" },
+        "manufacturing_rules": { "type": "boolean" },
+        "issues": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

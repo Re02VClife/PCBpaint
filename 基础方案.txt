@@ -1,0 +1,1904 @@
+# PCB Art Automation
+## DSH + ComfyUI + Qwen Image 2.1 + 嘉立创 EDA Pro 4 自动化工作流执行文档
+
+- **版本：** V1.0
+- **目标平台：** Windows 10/11
+- **AI 客户端：** DeepSeek Harness（DSH）
+- **图像生成：** ComfyUI API + Qwen Image 2.1
+- **PCB 软件：** 嘉立创 EDA Pro 4
+- **EDA 接入：** easyeda-agent MCP
+- **项目策略：** 在现有工程中新建 PCB 文档，不修改原 PCB
+- **输出格式：** PNG + SVG
+- **绘制方式：** 批量绘制（Batch）
+- **自动化原则：** 预览确认后再分层，分层确认后再写入 EDA
+
+---
+
+# 1. 项目目标
+
+## 1.1 项目定位
+
+构建一套由 DSH 作为对话入口和 Agent 调度中心的 PCB Art 自动化生产系统。
+
+用户只需要：
+
+1. 将参考图片拖入 DSH 对话框。
+2. 告诉 AI 希望制作的 PCB 艺术画效果。
+3. AI 分析原图并生成适合 PCB 艺术画的提示词。
+4. 调用本地 ComfyUI + Qwen Image 2.1 生成预览。
+5. 用户通过对话不断修改设计。
+6. 用户确认最终效果。
+7. 自动生成 PCB 各层 PNG/SVG 文件。
+8. 调用嘉立创 EDA MCP，在现有工程中新建 PCB 文档并绘制。
+9. 自动保存、重新加载和回读验证。
+
+最终形成：
+
+**图片输入 → AI 分析 → 提示词生成 → Qwen 生图 → 预览迭代 → 分层处理 → SVG/PNG 输出 → EDA 绘制 → 保存验证**
+
+## 1.2 核心设计原则
+
+- 原始图片必须保留，不得覆盖。
+- AI 生成的预览图不能直接作为制造层文件。
+- 用户没有明确确认时，不允许进入最终分层阶段。
+- 用户没有明确确认分层结果时，不允许写入 EDA。
+- 所有 PCB 图层必须有明确的制造语义。
+- 所有 EDA 修改必须指定目标工程和目标 PCB 文档。
+- 所有批量操作必须支持 dry-run。
+- 每次写入都要有日志和可追踪的操作记录。
+- 不允许通过任意 JavaScript 执行绕过 EDA MCP 的类型化接口。
+
+---
+
+# 2. 当前环境与技术选型
+
+| 模块 | 方案 |
+|---|---|
+| 对话入口 | DSH |
+| 流程调度 | PCB Art Orchestrator |
+| AI 分析 | DSH Agent |
+| 图像生成 | ComfyUI API |
+| 生图模型 | Qwen Image 2.1 INT8 |
+| 图像处理 | Python + Pillow + OpenCV |
+| 图像量化 | Lab 色彩空间 |
+| 矢量化 | SVG + Shapely |
+| EDA 接入 | easyeda-agent MCP |
+| PCB 软件 | 嘉立创 EDA Pro 4 |
+| 文件格式 | PNG + SVG |
+| 系统 | Windows |
+| 项目管理 | YAML + JSON + SHA256 |
+
+## 2.1 已有插件
+
+### asyeda-agent-dsh
+
+负责：
+
+- 连接嘉立创 EDA。
+- 查询当前工程和 PCB 文档。
+- 查询支持的 EDA Actions。
+- 执行 PCB 绘制操作。
+- 保存和读取 PCB 文档。
+
+### dsh-qwen-paint
+
+负责：
+
+- 调用本地 ComfyUI。
+- 执行图像生成。
+- 返回生成图片路径。
+
+本项目不需要替换已有插件。
+
+但需要增加独立的 ComfyUI API 客户端，以便实现：
+
+- 参考图输入。
+- 工作流参数注入。
+- Seed 管理。
+- 生成历史记录。
+- 预览版本管理。
+- 最终图像生成。
+
+---
+
+# 3. 总体软件架构
+
+```text
+                    用户
+                     |
+                     v
+              DSH 对话 Agent
+                     |
+                     v
+             PCB Art Director
+                     |
+          +----------+----------+
+          |                     |
+          v                     v
+      图像分析              提示词管理
+          |                     |
+          +----------+----------+
+                     |
+                     v
+              ComfyUI API
+                     |
+                     v
+              Qwen Image 2.1
+                     |
+                     v
+                预览图片
+                     |
+                     v
+                用户确认
+                     |
+                     v
+             PCB Art Pipeline
+                     |
+          +----------+----------+
+          |          |          |
+          v          v          v
+       色彩量化    蒙版提取    纹理处理
+          |          |          |
+          +----------+----------+
+                     |
+                     v
+                 矢量化
+                     |
+                     v
+             Layer Manifest
+                     |
+                     v
+                用户确认
+                     |
+                     v
+              PCB EDA Builder
+                     |
+                     v
+                EDA MCP
+                     |
+                     v
+             嘉立创 EDA Pro 4
+                     |
+                     v
+              保存 / Reload
+                     |
+                     v
+                 回读验证
+```
+
+## 3.1 模块划分
+
+### PCB Art Director
+
+负责用户交互和流程调度。
+
+主要功能：
+
+- 读取用户上传的图片。
+- 分析构图、角色、文字和色彩。
+- 生成图像提示词。
+- 管理预览迭代。
+- 判断是否允许进入下一阶段。
+- 调用其他 Skills。
+
+### PCB Art Pipeline
+
+负责图像处理。
+
+主要功能：
+
+- 图像尺寸归一化。
+- 调色板量化。
+- 颜色区域分割。
+- 蒙版提取。
+- 网点和线条纹理生成。
+- SVG 矢量化。
+- 输出各层 PNG/SVG。
+- 生成 Layer Manifest。
+
+### PCB EDA Builder
+
+负责 PCB 绘制。
+
+主要功能：
+
+- 查询当前工程。
+- 查询 PCB 文档。
+- 检查目标图层。
+- 检查绘制范围。
+- 生成批量绘制计划。
+- dry-run。
+- 调用 EDA MCP。
+- 保存 PCB。
+- Reload 和回读验证。
+
+---
+
+# 4. 项目目录结构
+
+建议将工程放在：
+
+`D:\Project\pcb-art-automation`
+
+```text
+pcb-art-automation/
+│
+├── README.md
+├── pyproject.toml
+├── config.yaml
+├── .gitignore
+│
+├── skills/
+│   ├── pcb-art-director/
+│   │   ├── SKILL.md
+│   │   └── references/
+│   │       ├── prompt-guide.md
+│   │       └── workflow-guide.md
+│   │
+│   ├── pcb-art-pipeline/
+│   │   ├── SKILL.md
+│   │   └── references/
+│   │       ├── color-palette.md
+│   │       ├── layer-rules.md
+│   │       └── vectorization.md
+│   │
+│   └── pcb-eda-builder/
+│       ├── SKILL.md
+│       └── references/
+│           ├── eda-actions.md
+│           ├── eda-safety.md
+│           └── manufacturing-rules.md
+│
+├── workflows/
+│   ├── qwen_image_edit_api.json
+│   ├── qwen_image_finalize_api.json
+│   └── node_mapping.json
+│
+├── pcb_art/
+│   ├── cli.py
+│   ├── project.py
+│   ├── state.py
+│   ├── comfy_client.py
+│   ├── image_process.py
+│   ├── color_quantize.py
+│   ├── mask_processor.py
+│   ├── texture.py
+│   ├── vectorizer.py
+│   ├── layer_mapper.py
+│   ├── manifest.py
+│   ├── validators.py
+│   └── eda_adapter.py
+│
+├── schemas/
+│   ├── project.schema.json
+│   ├── layer_manifest.schema.json
+│   └── eda_task.schema.json
+│
+├── extensions/
+│   └── easyeda-artwork/
+│       ├── action-contract.json
+│       ├── connector-implementation/
+│       └── tests/
+│
+├── projects/
+│   └── .gitkeep
+│
+├── logs/
+│   └── .gitkeep
+│
+└── tests/
+    ├── test_quantization.py
+    ├── test_masks.py
+    ├── test_vectorizer.py
+    ├── test_manifest.py
+    └── test_state.py
+```
+
+## 4.1 用户项目目录
+
+每个 PCB Art 项目独立保存：
+
+```text
+projects/
+└── project_001/
+    │
+    ├── source/
+    │   └── original.png
+    │
+    ├── prompts/
+    │   ├── analysis.json
+    │   ├── prompt_v001.md
+    │   └── prompt_v002.md
+    │
+    ├── previews/
+    │   ├── preview_001.png
+    │   └── preview_002.png
+    │
+    ├── final/
+    │   └── approved.png
+    │
+    ├── layers/
+    │   ├── white_silkscreen.png
+    │   ├── white_silkscreen.svg
+    │   ├── gold_exposed_copper.png
+    │   ├── gold_exposed_copper.svg
+    │   ├── purple_top_art.png
+    │   ├── purple_top_art.svg
+    │   ├── dark_purple_negative.png
+    │   └── layer_manifest.json
+    │
+    ├── eda/
+    │   ├── preflight.json
+    │   ├── batch_plan.json
+    │   ├── execution_log.json
+    │   └── verification.json
+    │
+    └── project_state.json
+```
+
+---
+
+# 5. Windows 环境部署
+
+## 5.1 创建 Python 环境
+
+使用 Python 3.11。
+
+PowerShell：
+
+```powershell
+mkdir D:\Project\pcb-art-automation
+cd D:\Project\pcb-art-automation
+
+py -3.11 -m venv .venv
+
+.\.venv\Scripts\Activate.ps1
+
+python -m pip install --upgrade pip
+```
+
+安装依赖：
+
+```powershell
+pip install `
+  requests `
+  Pillow `
+  numpy `
+  opencv-python-headless `
+  svgwrite `
+  shapely `
+  pydantic `
+  pyyaml `
+  typer `
+  rich `
+  scikit-image `
+  pytest
+```
+
+## 5.2 依赖用途
+
+| 依赖 | 用途 |
+|---|---|
+| requests | ComfyUI HTTP API |
+| Pillow | PNG 图像处理 |
+| numpy | 像素运算 |
+| OpenCV | 蒙版和形态学操作 |
+| svgwrite | SVG 生成 |
+| Shapely | 多边形和几何运算 |
+| Pydantic | 数据校验 |
+| PyYAML | 配置文件 |
+| Typer | 命令行接口 |
+| Rich | 命令行状态显示 |
+| scikit-image | 图像分割和辅助矢量化 |
+| pytest | 自动化测试 |
+
+## 5.3 ComfyUI 连通性检查
+
+默认地址：
+
+`http://127.0.0.1:8188`
+
+PowerShell：
+
+```powershell
+Invoke-WebRequest http://127.0.0.1:8188/system_stats
+```
+
+成功后应能获取 ComfyUI 的系统状态。
+
+注意：如果 ComfyUI 部署在其他地址，需要修改配置。
+
+---
+
+# 6. 系统配置文件
+
+创建 `config.yaml`：
+
+```yaml
+app:
+  name: pcb-art-automation
+  version: 1.0.0
+  language: zh-CN
+
+workspace:
+  root: ./projects
+  logs: ./logs
+
+comfyui:
+  base_url: http://127.0.0.1:8188
+  timeout: 900
+  poll_interval: 2
+
+  workflows:
+    edit: ./workflows/qwen_image_edit_api.json
+    finalize: ./workflows/qwen_image_finalize_api.json
+
+  node_mapping: ./workflows/node_mapping.json
+
+image:
+  preview_max_pixels: 1000000
+  final_max_pixels: 2000000
+  preserve_original: true
+
+board:
+  width_mm: 54
+  height_mm: 86
+  dpi: 300
+  units: mil
+  origin: top_left
+
+palette:
+  white: "#F5F3ED"
+  red_purple: "#A34A82"
+  black_purple: "#292333"
+  gold: "#D9A43B"
+
+eda:
+  provider: easyeda-agent
+  document_strategy: new
+  drawing_mode: batch
+
+  dry_run_required: true
+  readback_required: true
+  save_required: true
+  reload_required: true
+
+  allow_debug_js: false
+
+approval:
+  require_preview_approval: true
+  require_layer_approval: true
+  require_eda_preflight: true
+```
+
+说明：
+
+- 54 × 86 mm 是默认示例尺寸，可以按实际 PCB 修改。
+- 300 DPI 主要用于栅格输出，不代表 EDA 内部几何精度。
+- EDA 内部绘图必须使用 PCB 文档真实尺寸和单位换算。
+- `document_strategy: new` 表示新建 PCB 文档，不代表可以直接假设存在独立的 PCB 文档创建 API。
+
+---
+
+# 7. ComfyUI 工作流配置
+
+## 7.1 工作流导出
+
+在当前已经能够正常运行 Qwen Image 2.1 的 ComfyUI 中：
+
+1. 打开现有 Qwen Image 2.1 工作流。
+2. 检查参考图输入节点。
+3. 检查文本提示词节点。
+4. 检查 Seed 节点。
+5. 检查图像输出节点。
+6. 使用 ComfyUI 的 API 格式导出功能。
+7. 保存到：
+
+```text
+workflows/qwen_image_edit_api.json
+```
+
+最终高清图工作流保存为：
+
+```text
+workflows/qwen_image_finalize_api.json
+```
+
+**必须使用 API 格式工作流 JSON，而不是普通前端工作流 JSON。**
+
+## 7.2 节点映射
+
+创建 `workflows/node_mapping.json`：
+
+```json
+{
+  "prompt_node": "待填写",
+  "seed_node": "待填写",
+  "image_input_node": "待填写",
+  "output_node": "待填写"
+}
+```
+
+这里的节点 ID 必须从实际 API 工作流中获取，不能使用猜测值。
+
+## 7.3 ComfyUI 调用流程
+
+```text
+Python Client
+     |
+     v
+上传参考图
+     |
+     v
+修改 API Workflow
+     |
+     v
+POST /prompt
+     |
+     v
+获取 prompt_id
+     |
+     v
+GET /history/{prompt_id}
+     |
+     v
+检查执行状态
+     |
+     v
+GET /view
+     |
+     v
+保存预览图片
+```
+
+主要接口：
+
+| 接口 | 功能 |
+|---|---|
+| POST /upload/image | 上传参考图片 |
+| POST /prompt | 提交工作流 |
+| GET /history/{prompt_id} | 获取执行结果 |
+| GET /view | 获取生成图片 |
+
+## 7.4 预览生成策略
+
+预览阶段：
+
+- 保留原始构图。
+- 允许 AI 优化色块。
+- 允许修改角色姿势和背景。
+- 允许调整文字位置。
+- 允许调整整体画风。
+- 不强制输出最终制造层。
+
+最终生成阶段：
+
+- 使用用户确认的提示词。
+- 固定或记录 Seed。
+- 固定输出画布比例。
+- 生成高分辨率图片。
+- 作为后续图像处理的唯一正式输入。
+
+---
+
+# 8. AI 图像分析与提示词生成
+
+## 8.1 分析内容
+
+用户上传图片后，PCB Art Director 需要分析：
+
+1. 主体人物和主要元素。
+2. 主体轮廓。
+3. 画面构图。
+4. 背景结构。
+5. 文字及其位置。
+6. 主要色彩区域。
+7. 细节密度。
+8. 适合 PCB 表现的简化方式。
+9. 需要保留的关键特征。
+10. 需要删除或弱化的元素。
+
+## 8.2 分析结果格式
+
+`analysis.json`：
+
+```json
+{
+  "subject": [],
+  "composition": {},
+  "text_elements": [],
+  "dominant_colors": [],
+  "important_features": [],
+  "details_to_simplify": [],
+  "pcb_constraints": {
+    "max_colors": 4,
+    "min_feature_mm": 0.25,
+    "avoid_thin_isolated_lines": true
+  }
+}
+```
+
+以上是数据结构示例，具体字段可以根据实际分析结果扩展。
+
+## 8.3 提示词原则
+
+提示词应该包含：
+
+- 角色主体。
+- 构图。
+- 风格。
+- 色彩数量。
+- 色彩区域。
+- 轮廓清晰度。
+- 背景处理。
+- 文字要求。
+- PCB 艺术画的表现要求。
+
+推荐强调：
+
+```text
+PCB artwork design.
+
+Limited four-color palette.
+Large coherent color regions.
+Clear silhouette.
+High contrast.
+Clean boundaries.
+Avoid excessive micro-details.
+Avoid random decorative noise.
+Preserve important character features.
+Use comic halftone and linework to represent grayscale.
+```
+
+提示词不能代替后续图像分层，必须经过独立的图像处理流水线。
+
+---
+
+# 9. 预览迭代与用户确认
+
+## 9.1 状态机
+
+```text
+INIT
+  |
+  v
+ANALYZED
+  |
+  v
+PROMPT_READY
+  |
+  v
+PREVIEW_READY
+  |
+  v
+PREVIEW_APPROVED
+  |
+  v
+LAYERS_READY
+  |
+  v
+LAYERS_APPROVED
+  |
+  v
+EDA_PREFLIGHT
+  |
+  v
+EDA_BUILDING
+  |
+  v
+EDA_VALIDATED
+  |
+  v
+DELIVERED
+```
+
+## 9.2 状态说明
+
+| 状态 | 含义 |
+|---|---|
+| INIT | 项目已创建 |
+| ANALYZED | 图片分析完成 |
+| PROMPT_READY | 提示词已生成 |
+| PREVIEW_READY | 预览生成完成 |
+| PREVIEW_APPROVED | 用户确认预览 |
+| LAYERS_READY | 图层生成完成 |
+| LAYERS_APPROVED | 用户确认分层 |
+| EDA_PREFLIGHT | EDA 前置检查 |
+| EDA_BUILDING | 执行绘制 |
+| EDA_VALIDATED | 回读验证通过 |
+| DELIVERED | 交付完成 |
+
+## 9.3 用户确认机制
+
+必须保留两个独立确认点。
+
+### 第一次：预览确认
+
+用户可以：
+
+- 修改角色。
+- 修改姿势。
+- 修改背景。
+- 修改色彩。
+- 修改文字。
+- 调整细节。
+- 重新生成。
+
+只有用户明确确认，才能生成最终图层。
+
+### 第二次：分层确认
+
+展示：
+
+- 白色丝印层。
+- 金色裸铜层。
+- 紫色顶层艺术图。
+- 深紫色负空间。
+
+用户确认后才允许调用 EDA MCP。
+
+## 9.4 版本与确认绑定
+
+每次预览和分层生成都应保存 SHA256。
+
+确认记录至少包含：
+
+```json
+{
+  "approved": true,
+  "artifact": "approved.png",
+  "sha256": "实际文件SHA256",
+  "approved_at": "ISO-8601时间"
+}
+```
+
+用户修改图像后，原确认立即失效。
+
+不能使用旧版本确认记录执行新版本的绘制任务。
+
+---
+
+# 10. PCB 图像分层
+
+这是整个项目最关键的部分。
+
+**不能简单地将四色图片的四种颜色直接对应到四个 PCB 制造层。**
+
+因为图像颜色是视觉语义，而 PCB 图层具有实际制造语义。
+
+## 10.1 颜色定义
+
+| 颜色 | HEX | 视觉含义 |
+|---|---|---|
+| 白色 | #F5F3ED | 丝印 |
+| 红紫色 | #A34A82 | 紫色艺术区域 |
+| 黑紫色 | #292333 | 深色艺术区域 |
+| 金色 | #D9A43B | 裸铜表现 |
+
+## 10.2 图层语义
+
+### White Silkscreen
+
+输出：
+
+```text
+white_silkscreen.png
+white_silkscreen.svg
+```
+
+对应：
+
+- 白色丝印区域。
+- 文字。
+- 轮廓线。
+- 允许印刷的装饰细节。
+
+嘉立创 EDA 对应顶层或底层丝印，具体以目标 PCB 图层为准。
+
+### Gold Exposed Copper
+
+输出：
+
+```text
+gold_exposed_copper.png
+gold_exposed_copper.svg
+```
+
+对应：
+
+- 需要露铜的区域。
+- 金色装饰。
+- 裸铜表现区域。
+
+但裸铜并不是一个可以随意添加图形的普通艺术层。
+
+必须通过阻焊开窗与实际铜层几何配合实现。
+
+如果金色区域下方没有铜，阻焊开窗本身不能凭空产生铜。
+
+### Purple Top Art
+
+输出：
+
+```text
+purple_top_art.png
+purple_top_art.svg
+```
+
+对应：
+
+- 紫色视觉主体。
+- 顶层艺术区域。
+- 非裸铜的阻焊覆盖区域。
+
+需要明确哪些内容最终由铜层、阻焊层或其他可制造层实现。
+
+### Dark Purple Negative Space
+
+输出：
+
+```text
+dark_purple_negative.png
+```
+
+对应：
+
+- 无铜区域。
+- 背景空白。
+- 不需要制造图形的区域。
+
+负空间一般不需要单独创建 PCB 制造层，而是作为其他图层的布尔运算依据。
+
+## 10.3 图像量化
+
+建议使用 Lab 色彩空间，而不是直接使用 RGB 距离。
+
+处理流程：
+
+```text
+输入 RGB 图片
+      |
+      v
+转换 Lab
+      |
+      v
+计算到目标调色板的距离
+      |
+      v
+最近颜色分类
+      |
+      v
+生成四个颜色 Mask
+      |
+      v
+边缘清理
+      |
+      v
+连通区域检查
+      |
+      v
+纹理处理
+      |
+      v
+输出图层
+```
+
+对于边缘抗锯齿像素，应使用颜色距离阈值或边界归属规则，避免出现大量碎片。
+
+## 10.4 蒙版处理
+
+每种颜色生成独立二值蒙版。
+
+推荐操作：
+
+- Opening：删除小噪点。
+- Closing：填补小孔洞。
+- Connected Components：检查孤立区域。
+- Contour Extraction：提取边界。
+- Simplification：简化轮廓。
+- Boolean Operations：计算包含、排除和开窗关系。
+
+不要对所有图层使用相同的形态学参数。
+
+例如：
+
+- 丝印层需要保留文字细节。
+- 裸铜层需要严格控制孤立小区域。
+- 大面积艺术色块可以适当平滑。
+- 负空间需要保持边界关系。
+
+## 10.5 漫画网点与线条
+
+灰度转换可以采用：
+
+- Halftone 网点。
+- 平行线。
+- 交叉排线。
+- 点阵纹理。
+- 轮廓线强化。
+
+纹理必须被限制在对应的颜色蒙版内。
+
+不能让网点跨越角色轮廓或其他颜色区域。
+
+同时需要检查最小网点直径、线宽和间距，避免制造能力不足。
+
+## 10.6 PNG 输出规范
+
+所有 PNG 必须：
+
+- 使用相同画布尺寸。
+- 使用相同像素原点。
+- 使用相同缩放比例。
+- 保留透明区域。
+- 保持严格对齐。
+- 不允许独立缩放或裁剪。
+
+推荐使用透明背景，实际像素内容通过 Mask 表达。
+
+## 10.7 SVG 输出规范
+
+SVG 必须：
+
+- 使用统一 viewBox。
+- 保持统一坐标系。
+- 优先使用闭合路径。
+- 正确处理孔洞。
+- 保留复合路径。
+- 避免自相交路径。
+- 避免重复路径。
+- 避免过多微小顶点。
+
+对于 PCB 艺术图，优先使用填充区域，不要依赖未闭合的 stroke。
+
+因为当前丝印 SVG 导入功能主要将几何解释为填充图形，单纯的描边艺术不能假设会自动转换成符合预期的实体区域。
+
+---
+
+# 11. Layer Manifest
+
+每次生成最终图层后，必须生成：
+
+`layer_manifest.json`
+
+参考结构：
+
+```json
+{
+  "version": "1.0",
+  "board": {
+    "width_mm": 54,
+    "height_mm": 86
+  },
+  "canvas": {
+    "width_px": 0,
+    "height_px": 0,
+    "origin": "top_left"
+  },
+  "palette": {
+    "white": "#F5F3ED",
+    "red_purple": "#A34A82",
+    "black_purple": "#292333",
+    "gold": "#D9A43B"
+  },
+  "layers": [
+    {
+      "name": "white_silkscreen",
+      "type": "silkscreen",
+      "png": "white_silkscreen.png",
+      "svg": "white_silkscreen.svg"
+    },
+    {
+      "name": "gold_exposed_copper",
+      "type": "exposed_copper",
+      "png": "gold_exposed_copper.png",
+      "svg": "gold_exposed_copper.svg"
+    },
+    {
+      "name": "purple_top_art",
+      "type": "top_art",
+      "png": "purple_top_art.png",
+      "svg": "purple_top_art.svg"
+    },
+    {
+      "name": "dark_purple_negative",
+      "type": "negative_space",
+      "png": "dark_purple_negative.png"
+    }
+  ],
+  "validation": {
+    "alignment": true,
+    "dimensions": true,
+    "geometry": false,
+    "manufacturing_rules": false
+  }
+}
+```
+
+注意：
+
+- 示例中的尺寸和画布像素值需要由实际项目填入。
+- `geometry` 和 `manufacturing_rules` 不能默认视为通过。
+- 生成文件后需要计算真实 SHA256，并写入 Manifest。
+- 视觉图层和实际 EDA 制造层必须建立明确映射。
+
+---
+
+# 12. 嘉立创 EDA Pro 4 自动化
+
+## 12.1 已知接口能力
+
+当前 easyeda-agent 项目采用：
+
+```text
+DSH
+ |
+ v
+MCP
+ |
+ v
+easyeda-agent
+ |
+ v
+Go daemon
+ |
+ v
+EDA Connector
+ |
+ v
+嘉立创 EDA Pro
+ |
+ v
+官方 eda.* API
+```
+
+其 typed actions 通过 MCP 调用，不需要自行编写任意 JavaScript 注入。
+
+当前已知相关能力包括：
+
+- 工程和文档查询。
+- Board 查询。
+- Board 创建。
+- PCB 文档操作。
+- PCB 图片参考对象操作。
+- SVG 丝印导入。
+- PCB 保存。
+
+## 12.2 新建 PCB 文档策略
+
+目标：
+
+在现有工程中创建独立的新 PCB 文档，不影响原 PCB。
+
+需要特别区分：
+
+### board.create
+
+主要用于将已有原理图和/或 PCB 文档绑定到 Board。
+
+### board.new
+
+当前公开功能说明为创建新的 Board、新的 schematic 和新的 PCB。
+
+它不等价于单独创建一个 PCB 文档。
+
+在现有工程中是否适用，需要根据本机动作 Schema 和实际测试结果确认。
+
+### pcb.image.create
+
+可以将 PNG/JPEG/SVG 作为 PCB 的参考图片导入。
+
+它属于 DOCUMENT 参考图层，不等于丝印、铜层或阻焊层。
+
+不能把参考图片导入成功当成制造图层绘制成功。
+
+## 12.3 当前已知 SVG 导入能力
+
+当前公开功能包括：
+
+```text
+pcb.silk.import_svg
+```
+
+对应 CLI：
+
+```powershell
+easyeda pcb silk-import-svg --help
+```
+
+已知能力：
+
+- SVG 路径导入。
+- Polygon / Polyline。
+- Rect / Circle / Ellipse。
+- Line。
+- Transform 处理。
+- 曲线展平。
+- Even-odd 孔洞处理。
+- 单位 mil。
+- 支持顶层和底层丝印。
+
+已知顶层丝印图层编号为 3，底层丝印图层编号为 4。
+
+建议先运行 dry-run，检查：
+
+- Bounding Box。
+- Contour。
+- Vertex。
+- Minimum Feature。
+
+## 12.4 当前接口限制
+
+目前不能假设存在通用的：
+
+```text
+pcb.artwork.import_svg
+```
+
+也不能假设任意 SVG 可以直接导入：
+
+- TOP_COPPER。
+- TOP_SOLDER_MASK。
+- BOTTOM_COPPER。
+- BOTTOM_SOLDER_MASK。
+
+因此，当前可以明确实施的是：
+
+1. SVG 丝印导入。
+2. PNG/SVG 参考图导入。
+3. 其他制造层需要真实 typed action 支持，或扩展 Connector。
+
+如果某个图层没有实际接口支持，必须报告不支持，不能伪装成成功。
+
+## 12.5 EDA 前置检查
+
+绘制前执行：
+
+```text
+1. 查询 EDA 连接状态。
+2. 获取窗口 ID。
+3. 获取当前工程 UUID。
+4. 查询工程中的文档。
+5. 确认目标 PCB 文档。
+6. 查询 Board 和 PCB 相关 Actions。
+7. 获取每个 Action 的完整 Schema。
+8. 检查目标图层。
+9. 检查图形范围。
+10. 生成 dry-run 计划。
+```
+
+## 12.6 建议的命令行检查
+
+```powershell
+easyeda version
+easyeda health
+easyeda update --check
+easyeda actions
+
+easyeda doc ls
+easyeda board --help
+easyeda pcb --help
+
+easyeda pcb silk-import-svg --help
+```
+
+如果工程有多个窗口或多个项目，需要明确传入对应的窗口和工程标识。
+
+## 12.7 EDA 绘制流程
+
+```text
+读取 Layer Manifest
+        |
+        v
+生成 EDA Task
+        |
+        v
+检查目标工程和 PCB
+        |
+        v
+检查 SVG 文件
+        |
+        v
+检查单位和坐标
+        |
+        v
+检查图层支持情况
+        |
+        v
+Dry-run
+        |
+        v
+用户确认
+        |
+        v
+执行批量导入
+        |
+        v
+记录操作 ID
+        |
+        v
+保存 PCB
+        |
+        v
+Reload
+        |
+        v
+重新读取 PCB
+        |
+        v
+对比预期图形
+```
+
+## 12.8 批量绘制与安全
+
+批量绘制需要：
+
+- 每个批次具有唯一任务 ID。
+- 每个图层具有独立执行状态。
+- 保存已经成功执行的动作。
+- 对失败批次进行隔离。
+- 记录对象 ID。
+- 不盲目重试超时动作。
+
+如果执行过程中断，必须先读取当前 PCB 状态，再决定继续执行还是回滚。
+
+禁止在不确定前一次操作是否成功时直接重复执行。
+
+---
+
+# 13. EDA Adapter 接口设计
+
+为了避免将 MCP 的具体实现细节散落在各个模块，所有 EDA 操作统一经过：
+
+`pcb_art/eda_adapter.py`
+
+接口抽象：
+
+```python
+class EDAAdapter:
+
+    def health(self):
+        raise NotImplementedError
+
+    def get_current_project(self):
+        raise NotImplementedError
+
+    def list_documents(self, project_id):
+        raise NotImplementedError
+
+    def list_boards(self, project_id):
+        raise NotImplementedError
+
+    def inspect_action(self, action_name):
+        raise NotImplementedError
+
+    def create_target_document(self, project_id):
+        raise NotImplementedError
+
+    def preflight(self, task):
+        raise NotImplementedError
+
+    def dry_run(self, task):
+        raise NotImplementedError
+
+    def import_silkscreen_svg(self, task):
+        raise NotImplementedError
+
+    def import_reference_image(self, task):
+        raise NotImplementedError
+
+    def save(self, document_id):
+        raise NotImplementedError
+
+    def reload(self, document_id):
+        raise NotImplementedError
+
+    def readback(self, document_id):
+        raise NotImplementedError
+```
+
+这是本项目内部的抽象接口，不是嘉立创 EDA MCP 的真实 Action Schema。
+
+实际调用必须由本机 `easyeda_actions` 查询结果生成。
+
+## 13.1 接口适配原则
+
+- 所有写操作必须带明确 project 和 document 路由信息。
+- 使用官方 typed actions。
+- 先查询 Schema，再生成 payload。
+- 仅允许白名单动作。
+- 禁止任意 JS 执行。
+- 禁止自动创建未经确认的工程。
+- 禁止覆盖原 PCB。
+- 所有写入操作必须能够追踪。
+
+---
+
+# 14. EDA 接口 Schema 获取任务
+
+正式实现 EDA Adapter 前，需要从当前 DSH 已连接的 MCP 中获取以下动作的真实定义：
+
+```text
+project.current
+document.current
+board.list
+board.create
+board.new
+pcb.documents.list
+pcb.silk.import_svg
+pcb.image.create
+pcb.save
+```
+
+对于每个 Action，需要记录：
+
+```json
+{
+  "action": "实际动作名称",
+  "payload_schema": {},
+  "required_fields": [],
+  "optional_fields": [],
+  "is_mutating": false,
+  "supports_dry_run": false,
+  "returns_object_ids": false,
+  "connector_implemented": true
+}
+```
+
+以上只是接口记录模板。
+
+其中的字段值必须来自实际 MCP 查询，不得直接复制示例值。
+
+尤其需要确认：
+
+1. 是否存在独立的新建 PCB 文档动作。
+2. `board.new` 能否用于现有非空工程。
+3. 是否支持在指定工程中创建独立 PCB 文档。
+4. SVG 丝印导入能否返回对象 ID。
+5. 是否存在真正的铜层和阻焊层几何导入接口。
+6. 是否支持读取导入后的几何对象。
+7. 是否支持保存和重新加载后的回读验证。
+
+---
+
+# 15. 测试与验收
+
+## 15.1 图像处理测试
+
+测试内容：
+
+- 四色量化是否正确。
+- 是否存在颜色碎片。
+- 透明区域是否正确。
+- 图层之间是否对齐。
+- SVG 是否闭合。
+- 是否存在自相交路径。
+- 是否存在极小几何。
+- 网点是否越界。
+
+## 15.2 ComfyUI 测试
+
+测试内容：
+
+- 上传参考图片。
+- 提交工作流。
+- 获取 prompt_id。
+- 查询历史状态。
+- 获取生成结果。
+- 保存预览图。
+- Seed 和提示词记录。
+- 错误状态处理。
+
+## 15.3 EDA 测试
+
+先在测试工程执行：
+
+- 查询工程。
+- 查询文档。
+- 新建目标文档。
+- 导入简单 SVG。
+- 导入复杂 SVG。
+- 检查单位。
+- 检查边界。
+- 保存。
+- Reload。
+- 回读对象。
+
+## 15.4 完整验收标准
+
+| 项目 | 验收条件 |
+|---|---|
+| 图片输入 | DSH 能读取用户图片 |
+| AI 分析 | 生成结构化分析结果 |
+| 提示词 | 能够根据对话修改 |
+| 预览生成 | ComfyUI 调用成功 |
+| 版本管理 | 预览有独立版本 |
+| 用户确认 | 未确认不能生成正式分层 |
+| 图像分层 | 四类图层输出完整 |
+| PNG | 画布尺寸和位置一致 |
+| SVG | 几何有效 |
+| Manifest | 文件与图层信息完整 |
+| EDA 连接 | 能读取目标工程 |
+| 新建文档 | 不修改原 PCB |
+| 丝印绘制 | 能正确导入并回读 |
+| 其他制造层 | 有真实接口且验证通过 |
+| 保存 | 保存成功 |
+| Reload | 重新加载成功 |
+| 回读 | 图形和预期一致 |
+
+---
+
+# 16. 开发实施顺序
+
+建议按以下阶段开发，不要一次性同时实现所有模块。
+
+## Phase 1：基础工程
+
+目标：建立项目骨架。
+
+任务：
+
+- 创建 Python 环境。
+- 创建项目目录。
+- 编写 config.yaml。
+- 实现项目管理。
+- 实现状态机。
+- 实现日志系统。
+
+交付：
+
+```text
+project.py
+state.py
+config.yaml
+```
+
+## Phase 2：ComfyUI API
+
+目标：打通预览生成。
+
+任务：
+
+- 导出当前 API 工作流。
+- 完成节点映射。
+- 实现图片上传。
+- 实现提示词替换。
+- 实现 Seed 替换。
+- 实现任务提交。
+- 实现历史查询。
+- 实现图片下载。
+
+交付：
+
+```text
+comfy_client.py
+qwen_image_edit_api.json
+qwen_image_finalize_api.json
+node_mapping.json
+```
+
+## Phase 3：PCB 图像处理
+
+目标：将确认后的预览图转换成 PCB 图层素材。
+
+任务：
+
+- 实现 Lab 颜色量化。
+- 实现颜色 Mask。
+- 实现边缘清理。
+- 实现纹理。
+- 实现 SVG 矢量化。
+- 实现图层映射。
+- 实现 Manifest。
+- 实现图层验证。
+
+交付：
+
+```text
+color_quantize.py
+mask_processor.py
+texture.py
+vectorizer.py
+layer_mapper.py
+manifest.py
+validators.py
+```
+
+## Phase 4：EDA MCP Adapter
+
+目标：实现真正的 PCB 绘制。
+
+任务：
+
+- 获取本机真实 Action Schema。
+- 验证现有工程中新建 PCB 文档的方式。
+- 实现文档查询。
+- 实现文档创建。
+- 实现 SVG 丝印导入。
+- 实现参考图片导入。
+- 确认铜层和阻焊层的可用接口。
+- 实现 dry-run。
+- 实现批量执行。
+- 实现保存。
+- 实现 Reload 和回读。
+
+交付：
+
+```text
+eda_adapter.py
+action-contract.json
+batch_plan.json
+execution_log.json
+verification.json
+```
+
+## Phase 5：DSH Skills
+
+目标：让 DSH 可以通过自然语言驱动完整流程。
+
+任务：
+
+- 编写 Director Skill。
+- 编写 Pipeline Skill。
+- 编写 EDA Builder Skill。
+- 配置工具调用。
+- 配置用户确认机制。
+- 测试跨模块调度。
+
+## Phase 6：完整验收
+
+使用一张实际动漫图片完成端到端测试：
+
+```text
+上传图片
+  ↓
+AI 分析
+  ↓
+生成提示词
+  ↓
+Qwen 预览
+  ↓
+修改预览
+  ↓
+用户确认
+  ↓
+最终图片
+  ↓
+生成图层
+  ↓
+用户确认
+  ↓
+EDA 新建 PCB
+  ↓
+批量绘制
+  ↓
+保存
+  ↓
+Reload
+  ↓
+回读验证
+```
+
+---
+
+# 17. DSH Skills 执行职责
+
+## 17.1 pcb-art-director
+
+职责：
+
+- 处理用户请求。
+- 获取图片。
+- 调用图像分析。
+- 生成提示词。
+- 调用 ComfyUI。
+- 展示预览。
+- 接收修改意见。
+- 管理用户确认。
+- 调用 Pipeline。
+- 调用 EDA Builder。
+
+规则：
+
+- 不直接操作 PCB 几何。
+- 不跳过用户确认。
+- 不把预览图当成最终制造文件。
+- 不自行修改已经批准的最终图片。
+
+## 17.2 pcb-art-pipeline
+
+职责：
+
+- 接收已批准的最终图片。
+- 执行颜色量化。
+- 提取蒙版。
+- 生成纹理。
+- 矢量化。
+- 输出 PNG/SVG。
+- 生成 Manifest。
+- 检查图层一致性。
+
+规则：
+
+- 不直接调用 EDA MCP。
+- 不修改源文件。
+- 每次处理生成新的版本。
+- 所有图层必须保持坐标对齐。
+
+## 17.3 pcb-eda-builder
+
+职责：
+
+- 查询 EDA 环境。
+- 确认目标工程。
+- 确认目标 PCB 文档。
+- 检查 Action Schema。
+- 检查图层支持情况。
+- 执行 dry-run。
+- 执行批量绘制。
+- 保存。
+- Reload。
+- 回读验证。
+
+规则：
+
+- 不使用未经确认的 MCP 参数。
+- 不修改原 PCB。
+- 不执行任意 JS。
+- 不把参考图片当成制造层。
+- 不伪报成功。
+
+---
+
+# 18. 异常处理
+
+## 18.1 ComfyUI 异常
+
+情况：
+
+- 服务未启动。
+- 工作流文件不存在。
+- 节点映射错误。
+- 图片上传失败。
+- 模型加载失败。
+- 生成超时。
+- 输出图片不存在。
+
+处理：
+
+- 保留原图。
+- 记录异常。
+- 不改变当前批准状态。
+- 允许用户重新发起生成。
+
+## 18.2 图像处理异常
+
+情况：
+
+- 色彩分割失败。
+- 蒙版为空。
+- SVG 路径无效。
+- 出现过多小碎片。
+- 图层对齐失败。
+- 几何超出板框。
+
+处理：
+
+- 停止输出。
+- 保存诊断图。
+- 记录失败图层。
+- 不允许进入 EDA 阶段。
+
+## 18.3 EDA 异常
+
+情况：
+
+- MCP 连接中断。
+- 工程不存在。
+- 文档不存在。
+- Action Schema 不匹配。
+- SVG 导入失败。
+- 部分批次执行失败。
+- 保存失败。
+- Reload 后对象缺失。
+
+处理：
+
+1. 立即停止后续写操作。
+2. 读取当前 PCB 状态。
+3. 对照执行日志。
+4. 判断已执行和未执行批次。
+5. 仅对明确未执行的批次继续。
+6. 无法确定时要求人工检查。
+
+不能在超时后盲目重复写入。
+
+---
+
+# 19. 安全和权限控制
+
+必须设置以下限制：
+
+1. 只允许指定的现有工程。
+2. 只允许指定的新 PCB 文档。
+3. 不允许自动删除原 PCB。
+4. 不允许自动覆盖原理图。
+5. 不允许修改未经授权的文档。
+6. 不允许任意 JavaScript 执行。
+7. 不允许跳过 dry-run。
+8. 不允许跳过用户确认。
+9. 不允许将参考图误当成制造层。
+10. 所有写操作必须有日志。
+
+最终执行权限分为：
+
+| 阶段 | 权限 |
+|---|---|
+| 图片分析 | 自动 |
+| 提示词生成 | 自动 |
+| 预览生成 | 自动 |
+| 预览修改 | 用户控制 |
+| 最终图像生成 | 用户确认后 |
+| 图层生成 | 自动 |
+| 图层确认 | 用户确认 |
+| EDA 前置检查 | 自动 |
+| EDA 写入 | 确认后 |
+| 保存和回读 | 自动 |
+| 删除和覆盖 | 默认禁止 |
+
+---
+
+# 20. 最终交付标准
+
+一个完整的 PCB Art 项目应当包含：
+
+```text
+project_001/
+│
+├── source/
+│   └── original.png
+│
+├── prompts/
+│   ├── analysis.json
+│   └── prompt_final.md
+│
+├── previews/
+│   └── preview_final.png
+│
+├── final/
+│   └── approved.png
+│
+├── layers/
+│   ├── white_silkscreen.png
+│   ├── white_silkscreen.svg
+│   ├── gold_exposed_copper.png
+│   ├── gold_exposed_copper.svg
+│   ├── purple_top_art.png
+│   ├── purple_top_art.svg
+│   ├── dark_purple_negative.png
+│   └── layer_manifest.json
+│
+└── eda/
+    ├── preflight.json
+    ├── batch_plan.json
+    ├── execution_log.json
+    └── verification.json
+```
+
+最终在嘉立创 EDA Pro 4 中：
+
+- 原工程保持不变。
+- 新建独立 PCB 文档。
+- 已支持的图层完成真实几何导入。
+- 不支持的制造层明确报告。
+- PCB 保存成功。
+- Reload 成功。
+- 回读验证成功。
+
+---
+
+# 21. 当前待完成事项
+
+| 编号 | 任务 | 状态 |
+|---|---|---|
+| 01 | DSH 与 ComfyUI 连通 | 已打通 |
+| 02 | DSH 与嘉立创 EDA MCP 连通 | 已打通 |
+| 03 | 项目骨架 | 待实施 |
+| 04 | ComfyUI API 工作流导出 | 待提供实际 JSON |
+| 05 | 节点 ID 映射 | 待确认 |
+| 06 | 图像量化和蒙版处理 | 待实施 |
+| 07 | PNG/SVG 输出 | 待实施 |
+| 08 | Layer Manifest | 待实施 |
+| 09 | EDA Action Schema 获取 | 待确认 |
+| 10 | 现有工程中新建 PCB 文档 | 待验证 |
+| 11 | 丝印 SVG 导入 | 待实机验证 |
+| 12 | 铜层/阻焊层导入 | 待确认真实接口 |
+| 13 | 保存、Reload、回读 | 待实机验证 |
+| 14 | 完整端到端测试 | 待实施 |
+
+---
+
+# 22. 下一步执行顺序
+
+建议立即开始以下工作：
+
+**第一步：导出 ComfyUI API 工作流**
+
+提供：
+
+- `qwen_image_edit_api.json`
+- `qwen_image_finalize_api.json`
+
+由此确定实际节点 ID，完成 ComfyUI 客户端。
+
+**第二步：获取 EDA MCP Action Schema**
+
+从 DSH 中查询：
+
+- `project.current`
+- `document.current`
+- `board.list`
+- `board.create`
+- `board.new`
+- `pcb.documents.list`
+- `pcb.silk.import_svg`
+- `pcb.image.create`
+- `pcb.save`
+
+提供真实 Action 名称和完整参数结构。
+
+**第三步：实现图像处理核心**
+
+优先实现：
+
+- 四色量化。
+- 蒙版提取。
+- 纹理生成。
+- SVG 矢量化。
+- Manifest。
+- 自动验证。
+
+这部分不依赖 EDA MCP，可以先独立开发和测试。
+
+**第四步：实现 EDA Adapter**
+
+根据真实 Schema 完成：
+
+- 新 PCB 文档创建。
+- 丝印 SVG 导入。
+- 参考图片导入。
+- 批量执行。
+- 保存。
+- Reload。
+- 回读验证。
+
+**第五步：接入 DSH**
+
+最终将三个 Skills 串联，完成自然语言驱动的端到端 PCB Art 自动化。
+
+---
+
+# 附录 A：项目核心原则
+
+本项目不是单纯的 AI 生图工具，而是一个从视觉创作到 PCB 制造数据的自动化转换系统。
+
+最重要的技术边界是：
+
+1. AI 负责创意与视觉生成。
+2. Python 负责图像处理和几何转换。
+3. Manifest 负责视觉图层与制造语义之间的映射。
+4. EDA MCP 负责真实 PCB 文档操作。
+5. 用户负责关键设计和制造决策的确认。
+
+**只有经过几何校验并被正确映射到 PCB 制造层的图形，才算真正完成 PCB Art 自动化。**
+
+# 附录 B：参考项目
+
+- easyeda-agent：<https://github.com/zhoushoujianwork/easyeda-agent>
+- dsh-qwen-paint：<https://github.com/wonderandyou/dsh-qwen-paint>
+
+以上项目用于 EDA MCP 和 ComfyUI 接入参考。具体动作和参数以本机安装版本及实际查询到的 Schema 为准。
+
+---
+
+**文档结束**

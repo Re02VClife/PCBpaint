@@ -9,9 +9,21 @@
         → SVG/PNG → 嘉立创 EDA 绘制 → 保存 / 回读 → Gerber 数值验收
 ```
 
-> 方案文档：[`docs/基础方案.txt`](docs/基础方案.txt)（V1.0 设计）与
-> [`docs/PCB-Art-Automation-V1.1-实测驱动版.md`](docs/PCB-Art-Automation-V1.1-实测驱动版.md)（V1.1 实测修订）
-> ｜ 实测记录：[`docs/方案评审.md`](docs/方案评审.md)、[`docs/还原度基准.md`](docs/还原度基准.md)
+> 方案文档：[`docs/archive/基础方案.txt`](docs/archive/基础方案.txt)（V1.0 设计）与
+> [`docs/archive/PCB-Art-Automation-V1.1-实测驱动版.md`](docs/archive/PCB-Art-Automation-V1.1-实测驱动版.md)（V1.1 实测修订）
+> ｜ 实测记录：[`docs/archive/方案评审.md`](docs/archive/方案评审.md)、[`docs/archive/还原度基准.md`](docs/archive/还原度基准.md)
+> ｜ 界面参考：[`docs/design/UI-reference.txt`](docs/design/UI-reference.txt)
+
+## 版本进度
+
+| 版本 | 内容 | 状态 |
+|---|---|---|
+| V1.0 | 四色量化、分层、EDA 写入、Gerber 验收的完整链路 | ✅ 已落地 |
+| V1.1 | 实测驱动修订：exact 模式、渐变网点、闸门数值、板边策略 | ✅ 已落地 |
+| V1.2 | 批量转绘插件 `pcb-paint`：可编辑色号库（5 套实物色卡 + 自拟）+ 每张 4 PNG | ✅ 已落地，22 张实测 |
+| V1.3 | DSH 右侧栏插件「PCB 工坊」：色号库 / 生成参数 / 作品图库 / 运行记录 + 持久化任务 | ✅ 已落地，后端实测通过 |
+| 下一阶段 | 图库资产 metadata（seed / 提示词版本 / 恢复参数）、工作流参数写回 | ⏳ 规划中 |
+
 
 ---
 
@@ -185,6 +197,59 @@ py -3.11 -m venv .venv
 
 ---
 
+## 批量插件：`pcb-paint`（可编辑色号库）
+
+把「原图 → Qwen 四色重绘 → 分层 → 4 个 PNG」封成一条命令，色号来自
+`palettes/pcb_colors.json`（普通 JSON，可直接改，也可以用 CLI 改）。
+
+```powershell
+.\.venv\Scripts\python.exe -m pcb_paint palettes list          # 看色号库
+.\.venv\Scripts\python.exe -m pcb_paint palettes set blue copper_mask "#0066CC"
+.\.venv\Scripts\python.exe -m pcb_paint palettes preview       # 出一张色卡预览
+.\.venv\Scripts\python.exe -m pcb_paint one .\a.jpg -p blue -o out\a
+.\.venv\Scripts\python.exe -m pcb_paint batch -i D:\Pictures\二 -o D:\Pictures\二\_PCB成品 `
+    --start 1 --count 5 --palettes "3:blue,8:purple" --default-palette blue
+```
+
+每张图输出 4 个 PNG，尺寸严格等于原图：
+
+| 文件 | 内容 |
+|---|---|
+| `00_转换图.png` | 按色号合成的成品效果图 |
+| `01_分层_丝印.png` | 丝印层 |
+| `02_分层_铜.png` | 阻焊覆盖下的铜 |
+| `03_分层_露铜.png` | 阻焊开窗处的裸铜 |
+
+色号是 **5 个语义位**：`substrate` 基材 / `copper` 裸铜 / `copper_mask` 铺铜阻焊 /
+`mask` 阻焊（无铜区）/ `silk` 丝印。内置五种实物色卡（取样自色卡照片，**与实物有色差**）：
+
+| 色系 | 基材 | 裸铜 | 铺铜阻焊 | 阻焊 | 丝印 |
+|---|---|---|---|---|---|
+| blue 蓝阻焊 | #AEAE67 | #E6BC4E | #0061BE | #002B6B | #FFFFFF |
+| red 红阻焊 | #AEAE67 | #E6BC4E | #E20306 | #9B0300 | #FFFFFF |
+| white 白阻焊 | #AEAE67 | #E6BC4E | #F5F5F5 | #FFFFFF | #000000 |
+| black 黑阻焊 | #AEAE67 | #E6BC4E | #000000 | #111111 | #FFFFFF |
+| purple 紫阻焊 | #AEAE67 | #E6BC4E | #80095A | #1A001F | #FFFFFF |
+
+白/黑板的铺铜与无铜几乎同色，`quantize_map()` 只在量化时把 `copper_mask` 沿明度
+拉开到 ΔE ≥ 18，渲染仍用原色——分层几何对，颜色仍是实物色。
+
+### DSH 右侧栏插件
+
+`dsh-plugin/` 是可直接安装的 DSH bundle：
+
+- Host 注册 `pcb_palettes` / `pcb_render` 工具与 `/pcb/*` 路由（Palette / Job / Prompt / Workflow / Gallery / Comfy 六个 Service，routes 与 tools 只转发）；
+- Client 在右侧栏提供「PCB 工坊」：顶部当前任务、色号库 / 生成参数 / 作品图库 / 运行记录、底部 ComfyUI/Python 状态；
+- 任务持久化在 `stateDir/jobs/<job_id>/`（job.json + events.jsonl + stdout/stderr），幂等键防重复，重启标 interrupted；
+- 写请求走 `/pcb/health` 下发的 CSRF token + Origin 校验，路径过 realpath + allowRoots 守卫。
+
+安装：`plugin_manager` 的 `install_bundle` 指向 `dsh-plugin/`，刷新页面后右侧栏出现「PCB 工坊」。
+文档见 `dsh-plugin/docs/`（DETAIL / API / SECURITY / TROUBLESHOOTING）。
+
+
+
+---
+
 ## 关键设计决策
 
 ### 分层只做"忠实转换"，不替艺术家做决定
@@ -245,12 +310,29 @@ pcb_art/
 ├── gates.py             # Gate A–D 判定与报告
 └── cli.py               # 命令行入口
 
+pcb_paint/                # 批量转绘插件（`python -m pcb_paint`）
+├── palette.py            # 色号库：5 色语义 / 增删改 / 色卡预览 / 提示词
+├── worker.py             # 单张 / 批量：生成 → 分层 → 4 个 PNG（含 JSONL 事件）
+└── cli.py                # palettes / one / batch
+
+palettes/                 # 可编辑色号库（pcb_colors.json）+ 预览图
+
+dsh-plugin/               # DSH 右侧栏插件「PCB 工坊」
+├── index.js              # Host：装配 6 个 Service，注册 /pcb/* 与模型工具
+├── client.js             # 右侧栏面板：色号库 / 生成参数 / 作品图库 / 运行记录
+├── lib/services/         # Palette / Job / Prompt / Workflow / Gallery / Comfy
+├── lib/runtime/          # Python 子进程 + JSONL 事件解析
+├── lib/security/         # 路径守卫、CSRF / 请求校验
+├── docs/                 # DETAIL / API / SECURITY / TROUBLESHOOTING
+└── palettes/             # 与 Python 共用的唯一色号库路径（config 解析）
+
 workflows/    ComfyUI API 格式工作流 + 节点映射
 schemas/      JSON Schema（manifest / project / eda_task）
-skills/       DSH Skill（director / pipeline / eda-builder）
+skills/       DSH Skill（director / pipeline / eda-builder / batch-paint）
 bench/        还原度基准（输入图 + 评测脚本）
 projects/     每个项目的产物（不进 git）
-docs/         方案、评审、实测记录
+docs/         方案、评审、实测记录、插件文档
+archive/      历史脚本（batch_to_png.py）
 tests/        pytest
 ```
 
@@ -288,6 +370,19 @@ Gate D 卡在"满幅出血"这一个设计取舍上：这张图把铜画到了�
 
 > 一次把铜整体内缩 0.3mm 试过，**会把图毁掉**：紫色多边形 335→105、金色 77→47，
 > 因为图上大量特征细于 0.6mm。
+
+### 批量转绘（22 张）
+
+- 输入 `D:\Pictures\二` 22 张，全部产出 4 PNG（转换图 + 丝印 / 铜 / 露铜），尺寸跟随原图。
+- 色号库：5 套实物色卡（蓝 / 红 / 白 / 黑 / 紫）+ 7 套自拟；白/黑板铺铜与无铜几乎同色，量化时沿 Lab 明度拉开 ΔE ≥ 18。
+- 4/22 有已知缺陷标记（碎片、板底占比、背景同色），见 `_PCB成品/quality_report.md`。
+
+### DSH 插件「PCB 工坊」
+
+- 路由：`/pcb/health`、`/pcb/palettes`（GET/PUT，revision 乐观锁 409）、`/pcb/run`、`/pcb/jobs/:id`、`/pcb/jobs/:id/cancel`、`/pcb/gallery`、`/pcb/workflows`、`/pcb/file`。
+- 任务：落盘 `stateDir/jobs/<job_id>/`（job.json + events.jsonl + stdout/stderr），幂等键、独立输出目录、重启标 `interrupted`。
+- 安全：写请求需 `/pcb/health` 下发的 CSRF token + Origin 校验；路径过 realpath + allowRoots。
+- 已验证：单张任务跑通、同参命中幂等、`force` 新建、取消、图库 23 组、工作流 3 个（映射有效）。
 
 ---
 
@@ -327,8 +422,18 @@ Gate D 卡在"满幅出血"这一个设计取舍上：这张图把铜画到了�
 
 | 文档 | 内容 |
 |---|---|
-| [`docs/基础方案.txt`](docs/基础方案.txt) | V1.0 设计方案（1904 行） |
-| [`docs/PCB-Art-Automation-V1.1-实测驱动版.md`](docs/PCB-Art-Automation-V1.1-实测驱动版.md) | V1.1 实测修订版规范 |
-| [`docs/方案评审.md`](docs/方案评审.md) | V1.0 逐条评审：哪些判断对、哪些被实测推翻 |
-| [`docs/还原度基准.md`](docs/还原度基准.md) | 还原度、渐变网点、exact 模式的实测数据 |
+| [`docs/README.md`](docs/README.md) | 文档索引与阅读顺序 |
+| [`docs/PROGRESS.md`](docs/PROGRESS.md) | 版本进度、每阶段验收与已知缺口 |
+| [`docs/CONTRACT.md`](docs/CONTRACT.md) | 模块契约与不变量 |
 | [`docs/HANDOFF.md`](docs/HANDOFF.md) | 交接文档：当前真实状态与踩坑记录 |
+| [`docs/EDA-FINDINGS.md`](docs/EDA-FINDINGS.md) / [`docs/EDA-SETUP.md`](docs/EDA-SETUP.md) | EDA 实测结论与环境搭建 |
+| [`docs/INTEGRATION-NOTES.md`](docs/INTEGRATION-NOTES.md) | 与 DSH / ComfyUI 的集成记录 |
+| [`docs/archive/基础方案.txt`](docs/archive/基础方案.txt) | V1.0 设计方案（历史） |
+| [`docs/archive/PCB-Art-Automation-V1.1-实测驱动版.md`](docs/archive/PCB-Art-Automation-V1.1-实测驱动版.md) | V1.1 实测修订（历史） |
+| [`docs/archive/方案评审.md`](docs/archive/方案评审.md) | V1.0 逐条评审：哪些判断对、哪些被实测推翻 |
+| [`docs/archive/还原度基准.md`](docs/archive/还原度基准.md) | 还原度、渐变网点、exact 模式的实测数据 |
+| [`docs/design/UI-reference.txt`](docs/design/UI-reference.txt) | PCB 工坊界面参考（React 组件稿） |
+| [`dsh-plugin/docs/DETAIL.md`](dsh-plugin/docs/DETAIL.md) | 插件功能、任务模型、事件协议 |
+| [`dsh-plugin/docs/API.md`](dsh-plugin/docs/API.md) | `/pcb/*` 路由与工具参数 |
+| [`dsh-plugin/docs/SECURITY.md`](dsh-plugin/docs/SECURITY.md) | 路径守卫、CSRF、限制 |
+| [`dsh-plugin/docs/TROUBLESHOOTING.md`](dsh-plugin/docs/TROUBLESHOOTING.md) | 排错：崩溃、离线、403、中断 |

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "PCB workshop",
+    "description": "Edit the PCB palette library in the right sidebar and batch-convert illustrations into PCB art: each image yields a converted render plus silkscreen/copper/exposed-copper layers at the source size, with durable jobs and recoverable run history.",
+    "detail": "docs/DETAIL.md"
+  }
+}

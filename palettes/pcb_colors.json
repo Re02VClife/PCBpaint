@@ -1,0 +1,189 @@
+{
+  "schema_version": 1,
+  "revision": 4,
+  "updated_at": "2026-12-06T18:45:11.457Z",
+  "fields": [
+    "substrate",
+    "copper",
+    "copper_mask",
+    "mask",
+    "silk"
+  ],
+  "field_labels": {
+    "substrate": "基材",
+    "copper": "裸铜",
+    "copper_mask": "铺铜阻焊",
+    "mask": "阻焊",
+    "silk": "丝印"
+  },
+  "palettes": [
+    {
+      "slug": "blue",
+      "name": "蓝阻焊",
+      "description": "蓝阻焊板：深蓝底 + 亮蓝铜面 + 白丝印，适合蓝发、水、天空、冷色画面。",
+      "source": "card",
+      "note": "色号取自实物色卡照片（存在色差）",
+      "colors": {
+        "substrate": "#AEAE67",
+        "copper": "#E6BC4E",
+        "copper_mask": "#0061BE",
+        "mask": "#002B6B",
+        "silk": "#FFFFFF"
+      }
+    },
+    {
+      "slug": "red",
+      "name": "红阻焊",
+      "description": "红阻焊板：暗红底 + 正红铜面 + 白丝印，适合热血、庆典、黑红画面。",
+      "source": "card",
+      "note": "色号取自实物色卡照片（存在色差）",
+      "colors": {
+        "substrate": "#AEAE67",
+        "copper": "#E6BC4E",
+        "copper_mask": "#E20306",
+        "mask": "#9B0300",
+        "silk": "#FFFFFF"
+      }
+    },
+    {
+      "slug": "white",
+      "name": "白阻焊",
+      "description": "白阻焊板：纯白底 + 浅灰白铜面 + 黑丝印，适合明亮、留白、极简画面。",
+      "source": "card",
+      "note": "色号取自实物色卡照片（存在色差）",
+      "colors": {
+        "substrate": "#AEAE67",
+        "copper": "#E6BC4E",
+        "copper_mask": "#F5F5F5",
+        "mask": "#FFFFFF",
+        "silk": "#000000"
+      }
+    },
+    {
+      "slug": "black",
+      "name": "黑阻焊",
+      "description": "黑阻焊板：近黑底 + 纯黑铜面 + 白丝印，适合黑白、冷峻、极简画面。",
+      "source": "card",
+      "note": "色号取自实物色卡照片（存在色差）；铜面与板底几乎同色，靠丝印出形",
+      "colors": {
+        "substrate": "#AEAE67",
+        "copper": "#E6BC4E",
+        "copper_mask": "#000000",
+        "mask": "#111111",
+        "silk": "#FFFFFF"
+      }
+    },
+    {
+      "slug": "purple",
+      "name": "紫阻焊",
+      "description": "紫阻焊板：深紫近黑底 + 紫红铜面 + 白丝印，适合暗色、华丽、夜景画面。",
+      "source": "card",
+      "note": "色号取自实物色卡照片（存在色差）",
+      "colors": {
+        "substrate": "#AEAE67",
+        "copper": "#E6BC4E",
+        "copper_mask": "#80095A",
+        "mask": "#1A001F",
+        "silk": "#FFFFFF"
+      }
+    },
+    {
+      "slug": "violet",
+      "name": "暗夜紫",
+      "description": "暗夜紫板（自拟）：深紫阻焊 + 金色，适合夜景、舞台、梦幻。",
+      "source": "estimated",
+      "note": "",
+      "colors": {
+        "substrate": "#1A1024",
+        "copper": "#D9A43B",
+        "copper_mask": "#5E3A8A",
+        "mask": "#1A1024",
+        "silk": "#E8E6F0"
+      }
+    },
+    {
+      "slug": "green",
+      "name": "苔绿",
+      "description": "苔绿板（自拟）：绿色阻焊 + 金色，适合自然、户外。",
+      "source": "estimated",
+      "note": "",
+      "colors": {
+        "substrate": "#0F2018",
+        "copper": "#D9A43B",
+        "copper_mask": "#2E8B57",
+        "mask": "#0F2018",
+        "silk": "#F2F5E9"
+      }
+    },
+    {
+      "slug": "cyan",
+      "name": "青瓷",
+      "description": "青瓷板（自拟）：青绿阻焊 + 金色，适合清爽、水色。",
+      "source": "estimated",
+      "note": "",
+      "colors": {
+        "substrate": "#102A2A",
+        "copper": "#E0B04A",
+        "copper_mask": "#2AA198",
+        "mask": "#102A2A",
+        "silk": "#EAF6F4"
+      }
+    },
+    {
+      "slug": "pink",
+      "name": "樱粉",
+      "description": "樱粉板（自拟）：粉色阻焊 + 浅金，适合甜美、少女。",
+      "source": "estimated",
+      "note": "",
+      "colors": {
+        "substrate": "#3A1F2A",
+        "copper": "#E8C05A",
+        "copper_mask": "#D98BA8",
+        "mask": "#3A1F2A",
+        "silk": "#FFF6F8"
+      }
+    },
+    {
+      "slug": "orange",
+      "name": "暖橙",
+      "description": "暖橙板（自拟）：橙色阻焊 + 亮金，适合暖阳、秋色。",
+      "source": "estimated",
+      "note": "",
+      "colors": {
+        "substrate": "#2A1508",
+        "copper": "#F0D080",
+        "copper_mask": "#D2691E",
+        "mask": "#2A1508",
+        "silk": "#FFF3E8"
+      }
+    },
+    {
+      "slug": "sand",
+      "name": "砂金",
+      "description": "砂金板（自拟）：古铜金阻焊 + 亮金，适合黄昏、复古。",
+      "source": "estimated",
+      "note": "",
+      "colors": {
+        "substrate": "#241608",
+        "copper": "#F2D47A",
+        "copper_mask": "#B5762F",
+        "mask": "#241608",
+        "silk": "#FFF6E0"
+      }
+    },
+    {
+      "slug": "purple_legacy",
+      "name": "紫罗兰（旧）",
+      "description": "旧版紫罗兰（自拟，与色卡无关）",
+      "source": "estimated",
+      "note": "",
+      "colors": {
+        "substrate": "#292333",
+        "copper": "#D9A43B",
+        "copper_mask": "#A34A82",
+        "mask": "#292333",
+        "silk": "#F5F3ED"
+      }
+    }
+  ]
+}

@@ -15,7 +15,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoSkills = Join-Path $PSScriptRoot '..\skills' | Resolve-Path
-$names = 'pcb-art-director', 'pcb-art-pipeline', 'pcb-eda-builder'
+$names = 'pcb-art-director', 'pcb-art-pipeline', 'pcb-eda-builder', 'pcb-batch-paint'
 
 if (-not (Test-Path $Target)) {
     Write-Host "创建目标目录 $Target"

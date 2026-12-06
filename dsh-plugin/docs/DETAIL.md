@@ -1,0 +1,45 @@
+# PCB 工坊
+
+在 DSH 右侧栏里编辑 PCB 色号库、把插画批量转成 PCB 艺术画。每张图输出 4 个 PNG（转换图 + 丝印 / 铜 / 露铜），尺寸严格等于原图。
+
+## 结构
+
+```
+顶部：当前任务（状态 / 进度 / 取消）
+标签：色号库 · 生成参数 · 作品图库 · 运行记录
+底部：ComfyUI / Python / 当前目录 / 色号库 revision
+```
+
+- **色号库**：5 张实物色卡 × 5 个语义色（基材 / 裸铜 / 铺铜阻焊 / 阻焊 / 丝印）。点色块改 hex，立即写回 `palettes/pcb_colors.json`；CLI 与插件共用这一份。
+- **生成参数**：模式（批量 / 单张）、目录与范围、默认色系、复用生成稿、seed；提示词（按色系加载默认、可覆盖）；ComfyUI 工作流节点（只读白名单）与映射校验。
+- **作品图库**：原图 / 生成图 / 成品三类，缩略图 + 灯箱。
+- **运行记录**：任务列表、每项状态、日志尾部、取消。
+
+## 任务模型
+
+- 任务落盘在 `stateDir/jobs/<job_id>/`：`job.json`、`events.jsonl`、`stdout.log`、`stderr.log`。
+- 输出在 `outputDir/<job_id>/<NN>_<stem>/`，每个任务独立目录，默认不覆盖非空目录。
+- 同一请求（目录 / 范围 / 色系 / seed / 提示词 / pixels）有幂等键，重复提交返回原任务。
+- 重启后 `running` / `queued` 标为 `interrupted`，不自动重跑；已完成的图片保留。
+
+## 事件协议
+
+Python `--jsonl` 每行：
+
+```json
+{"version":1,"job_id":"job_...","sequence":12,"timestamp":"...","event":"item_done","item":{"index":3,"status":"success","outputs":[...]}}
+```
+
+事件：`job_started` / `item_started` / `item_done` / `item_failed` / `job_done`（Host 另有 `job_queued` / `job_canceled` / `job_failed`）。
+
+## 依赖
+
+- ComfyUI：`http://127.0.0.1:8188`（Qwen-Image 2.1）
+- Python：`D:\vscode\PCBpaint\.venv\Scripts\python.exe`，`python -m pcb_paint` 可用
+- 色号库：`<projectDir>/palettes/pcb_colors.json`
+
+## 限制
+
+- 色号取样自色卡照片，与实物存在色差；下单前仍以板厂打样为准。
+- 工作流页只读节点白名单，不写回 `workflows/*.json`；`seed` / `maxPixels` 是运行参数。
+- 白 / 黑板的铺铜与无铜几乎同色，分层几何正确但视觉对比弱（实物如此）。

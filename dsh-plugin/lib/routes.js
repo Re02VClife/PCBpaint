@@ -1,0 +1,216 @@
+/** HTTP 路由层（/pcb 前缀）：只做方法/参数校验，业务全部转给 Service。 */
+import { readFile, stat } from 'node:fs/promises'
+import { extname } from 'node:path'
+
+import { handleError, HttpError, ok, readJsonBody, requireMethod } from './security/request-validator.js'
+
+const CONTENT_TYPES = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.bmp': 'image/bmp',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
+  '.json': 'application/json; charset=utf-8',
+}
+
+const IMAGE_EXT = ['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.heic', '.heif']
+
+async function sendFile(res, services, path) {
+  const real = await services.paths.check(path, { extensions: IMAGE_EXT })
+  const info = await stat(real)
+  if (!info.isFile()) throw new HttpError(404, 'not_a_file', '不是文件')
+  if (info.size > 20 * 1024 * 1024) throw new HttpError(413, 'file_too_large', '文件超过 20MB')
+  const bytes = await readFile(real)
+  res.writeHead(200, {
+    'content-type': CONTENT_TYPES[extname(real).toLowerCase()] ?? 'application/octet-stream',
+    'content-length': info.size,
+    'cache-control': 'private, max-age=60',
+  })
+  res.end(bytes)
+}
+
+function jobView(job) {
+  return {
+    id: job.id,
+    status: job.status,
+    mode: job.mode,
+    outDir: job.outDir,
+    createdAt: job.createdAt,
+    startedAt: job.startedAt,
+    finishedAt: job.finishedAt,
+    stats: job.stats,
+    items: job.items,
+    error: job.error,
+    request: {
+      input: job.request?.input,
+      image: job.request?.image,
+      start: job.request?.start,
+      count: job.request?.count,
+      palette: job.request?.palette,
+      seed: job.request?.seed,
+    },
+  }
+}
+
+async function dispatch(req, res, services, url, origin) {
+  const path = url.pathname
+  const method = req.method
+
+  const assertWrite = () => {
+    // 写操作：Origin 必须匹配本机 webServer；请求必须带 /pcb/health 下发的 token。
+    const got = req.headers.origin
+    if (got && origin && got !== origin) {
+      throw new HttpError(403, 'bad_origin', `Origin 不匹配：${got}`)
+    }
+    const token = req.headers['x-pcb-token']
+    if (!token || token !== services.token) {
+      throw new HttpError(403, 'bad_token', '缺少或错误的 CSRF token（先 GET /pcb/health）')
+    }
+  }
+
+  if (path === '/pcb/probe') {
+    // 客户端模块加载自检：浏览器端 apply 时打一次，用来确认 client bundle 是否真的加载
+    if (!requireMethod(req, res, ['GET'])) return
+    services.clientProbe = Date.now()
+    ok(res, { ok: true })
+    return
+  }
+
+  if (path === '/pcb/health') {
+    if (!requireMethod(req, res, ['GET'])) return
+    const palette = await services.palette.read()
+    ok(res, {
+      service: 'pcb-paint',
+      stage: 'P4',
+      token: services.token,
+      clientProbe: services.clientProbe ?? null,
+      paletteRevision: palette.revision,
+      comfy: await services.comfy.health(),
+      config: {
+        projectDir: services.config.projectDir,
+        inputDir: services.config.inputDir,
+        outputDir: services.config.outputDir,
+        comfyUrl: services.config.comfyUrl,
+        stateDir: services.config.stateDir,
+      },
+    })
+    return
+  }
+
+  if (path === '/pcb/palettes') {
+    if (method === 'GET') {
+      ok(res, await services.palette.read())
+      return
+    }
+    if (method === 'PUT') {
+      assertWrite()
+      const body = await readJsonBody(req, services.config.requestBodyLimitBytes)
+      const snapshot = Array.isArray(body.palettes)
+        ? await services.palette.save({ palettes: body.palettes, expectedRevision: body.expectedRevision })
+        : await services.palette.setColor({
+          slug: body.slug, field: body.field, value: body.value, expectedRevision: body.expectedRevision,
+        })
+      services.prompt.invalidate()
+      ok(res, snapshot)
+      return
+    }
+    requireMethod(req, res, ['GET', 'PUT'])
+    return
+  }
+
+  if (path === '/pcb/prompt') {
+    if (!requireMethod(req, res, ['GET'])) return
+    const slug = url.searchParams.get('palette') ?? 'blue'
+    ok(res, { palette: slug, prompt: await services.prompt.get(slug) })
+    return
+  }
+
+  if (path === '/pcb/workflows') {
+    if (!requireMethod(req, res, ['GET'])) return
+    ok(res, await services.workflow.list())
+    return
+  }
+
+  if (path === '/pcb/gallery') {
+    if (!requireMethod(req, res, ['GET'])) return
+    ok(res, await services.gallery.list({
+      kind: url.searchParams.get('kind') ?? 'source',
+      dir: url.searchParams.get('dir') ?? '',
+    }))
+    return
+  }
+
+  if (path === '/pcb/comfy') {
+    if (!requireMethod(req, res, ['GET'])) return
+    ok(res, await services.comfy.health())
+    return
+  }
+
+  if (path === '/pcb/file') {
+    if (!requireMethod(req, res, ['GET'])) return
+    const target = url.searchParams.get('path')
+    if (!target) throw new HttpError(400, 'bad_request', '缺少 path')
+    await sendFile(res, services, target)
+    return
+  }
+
+  if (path === '/pcb/run') {
+    if (!requireMethod(req, res, ['POST'])) return
+    assertWrite()
+    const body = await readJsonBody(req, services.config.requestBodyLimitBytes)
+    const { job, reused } = await services.jobs.create(body)
+    ok(res, { jobId: job.id, status: job.status, outDir: job.outDir, reused, stats: job.stats, items: job.items })
+    return
+  }
+
+  if (path === '/pcb/jobs') {
+    if (!requireMethod(req, res, ['GET'])) return
+    ok(res, { jobs: services.jobs.list().map(jobView) })
+    return
+  }
+
+  const cancelMatch = path.match(/^\/pcb\/jobs\/([^/]+)\/cancel$/)
+  if (cancelMatch) {
+    if (!requireMethod(req, res, ['POST'])) return
+    assertWrite()
+    const job = await services.jobs.cancel(decodeURIComponent(cancelMatch[1]))
+    ok(res, jobView(job))
+    return
+  }
+
+  const jobMatch = path.match(/^\/pcb\/jobs\/([^/]+)$/)
+  if (jobMatch) {
+    if (!requireMethod(req, res, ['GET'])) return
+    const job = services.jobs.get(decodeURIComponent(jobMatch[1]))
+    if (!job) throw new HttpError(404, 'not_found', '任务不存在')
+    ok(res, { ...jobView(job), logTail: await services.jobs.logTail(job.id, 40) })
+    return
+  }
+
+  throw new HttpError(404, 'not_found', `未知路由：${path}`)
+}
+
+/**
+ * 注册 /pcb 前缀路由。
+ * @param {import('@deepseek-ai/cordis').Context} scope
+ * @param {object} services
+ */
+export function registerRoutes(scope, services) {
+  let origin = ''
+  try {
+    origin = scope.webServer.getOrigin?.() ?? ''
+  } catch {
+    origin = ''
+  }
+  const dispose = scope.webServer.register({
+    kind: 'prefix',
+    path: '/pcb',
+    handler: (req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      dispatch(req, res, services, url, origin).catch((error) => handleError(res, error))
+    },
+  })
+  return () => dispose()
+}

@@ -1,0 +1,1135 @@
+/**
+ * dsh-pcb-paint · 浏览器端
+ *
+ * 视觉与信息层级参考 UI.txt：品牌头 + 常驻任务条 + 四分区（色号库 / 生成参数 / 作品图库 / 运行记录）
+ * + 全局反馈横幅；配色使用 DSH 主题 token，跟随明暗主题。
+ *
+ * 只通过 /pcb/* 与 Host 通信；写请求带 /pcb/health 下发的 CSRF token。
+ */
+window.__ModuleLoader__.load({
+  id: 'dsh-pcb-paint',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const { useState, useEffect, useCallback, useMemo } = React
+
+    const ID = 'dsh-pcb-paint'
+    const KIND = 'pcb-paint'
+    const TITLE = 'PCB 工坊'
+
+    // ------------------------------------------------------------------
+    // 常量
+    // ------------------------------------------------------------------
+    const LAYER_META = [
+      { key: 'substrate', label: '基材', desc: 'FR-4 环氧玻璃纤维基板底色' },
+      { key: 'copper', label: '裸铜', desc: '沉金/喷锡露铜焊盘与金属区域' },
+      { key: 'copper_mask', label: '铺铜阻焊', desc: '大面积覆铜区域覆盖阻焊油墨后的呈色' },
+      { key: 'mask', label: '阻焊', desc: '无铜基材区域覆盖阻焊油墨后的呈色' },
+      { key: 'silk', label: '丝印', desc: '阻焊层表面字符与矢量图形油墨' },
+    ]
+
+    const STATUS = {
+      queued: { label: '排队中', tone: 'brand' },
+      running: { label: '运行中', tone: 'brand' },
+      cancel_requested: { label: '取消中', tone: 'warn' },
+      done: { label: '已完成', tone: 'success' },
+      failed: { label: '失败', tone: 'error' },
+      canceled: { label: '已取消', tone: 'warn' },
+      interrupted: { label: '已中断', tone: 'warn' },
+    }
+
+    const TONE = {
+      brand: 'var(--dsw-alias-brand-primary)',
+      success: 'var(--dsw-alias-state-success-primary)',
+      error: 'var(--dsw-alias-state-error-primary)',
+      warn: 'var(--dsw-alias-state-warn-primary)',
+      muted: 'var(--dsw-alias-label-tertiary)',
+    }
+
+    const NAV = [
+      { id: 'palettes', label: '色号库', icon: 'palette' },
+      { id: 'params', label: '生成参数', icon: 'sliders' },
+      { id: 'gallery', label: '作品图库', icon: 'images' },
+      { id: 'runs', label: '运行记录', icon: 'history' },
+    ]
+
+    // ------------------------------------------------------------------
+    // 图标（内联 SVG，不依赖 primitives）
+    // ------------------------------------------------------------------
+    const ICON_PATHS = {
+      cpu: ['M9 3v2M15 3v2M9 19v2M15 19v2M3 9h2M3 15h2M19 9h2M19 15h2', 'M6 6h12v12H6z', 'M9 9h6v6H9z'],
+      palette: ['M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 0-4H12a2 2 0 0 1 0-4h3a6 6 0 0 0 0-12Z', 'M7.5 10.5h.01M10.5 7.5h.01M15 8.5h.01M7 15h.01'],
+      sliders: ['M4 7h9M17 7h3M4 17h3M11 17h9', 'M13 4v6M7 14v6'],
+      images: ['M3 5h14v14H3z', 'M7 9h6v6H7z', 'M17 8h4v12h-4'],
+      history: ['M3 12a9 9 0 1 0 3-6.7', 'M3 4v5h5', 'M12 8v5l3 2'],
+      play: ['M8 5l11 7-11 7z'],
+      square: ['M6 6h12v12H6z'],
+      plus: ['M12 5v14M5 12h14'],
+      trash: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 13h10l1-13'],
+      rotate: ['M3 12a9 9 0 1 0 3-6.7', 'M3 4v5h5'],
+      external: ['M14 4h6v6', 'M20 4l-9 9', 'M19 14v6H4V5h6'],
+      check: ['M4 12l5 5L20 6'],
+      alert: ['M12 4l9 16H3z', 'M12 10v5', 'M12 18h.01'],
+      x: ['M6 6l12 12M18 6L6 18'],
+      loader: ['M12 3a9 9 0 1 0 9 9'],
+      info: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M12 11v5', 'M12 8h.01'],
+      dice: ['M5 5h14v14H5z', 'M9 9h.01M15 9h.01M9 15h.01M15 15h.01M12 12h.01'],
+      folder: ['M3 6h6l2 3h10v10H3z'],
+      file: ['M6 3h8l4 4v14H6z', 'M14 3v4h4'],
+      copy: ['M9 9h11v11H9z', 'M5 15V4h11'],
+      shield: ['M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z', 'M12 8v4', 'M12 15h.01'],
+      refresh: ['M20 12a8 8 0 1 1-2.3-5.7', 'M20 4v5h-5'],
+      layers: ['M12 3l9 5-9 5-9-5z', 'M3 13l9 5 9-5', 'M3 17l9 5 9-5'],
+      chevron: ['M9 6l6 6-6 6'],
+      sparkles: ['M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z', 'M18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z'],
+      eye: ['M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'],
+      save: ['M5 3h11l3 3v15H5z', 'M8 3v5h7V3', 'M8 13h8v8H8z'],
+    }
+
+    function Icon({ name, size = 16, style, className }) {
+      const paths = ICON_PATHS[name] ?? ICON_PATHS.info
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round',
+        style: { flex: 'none', ...style }, className, 'aria-hidden': true,
+      }, paths.map((d, i) => h('path', { key: i, d })))
+    }
+
+    // ------------------------------------------------------------------
+    // 样式
+    // ------------------------------------------------------------------
+    const surface = 'var(--dsw-alias-bg-layer-2)'
+    const base = 'var(--dsw-alias-bg-base)'
+    const border = 'var(--dsw-alias-border-l2)'
+    const text = 'var(--dsw-alias-label-primary)'
+    const muted = 'var(--dsw-alias-label-secondary)'
+    const faint = 'var(--dsw-alias-label-tertiary)'
+
+    const C = {
+      page: {
+        display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden',
+        background: base, color: text, fontFamily: 'inherit', fontSize: 12,
+      },
+      header: { padding: '10px 12px 8px', borderBottom: `1px solid ${border}`, background: surface, display: 'flex', flexDirection: 'column', gap: 8 },
+      brandRow: { display: 'flex', alignItems: 'center', gap: 8 },
+      brandIcon: {
+        width: 30, height: 30, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center',
+        background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent)',
+        color: 'var(--dsw-alias-brand-primary)', border: '1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 35%, transparent)',
+      },
+      brandTitle: { fontSize: 14, fontWeight: 700, letterSpacing: 0.2 },
+      badge: {
+        fontSize: 10, padding: '2px 6px', borderRadius: 5, whiteSpace: 'nowrap',
+        color: muted, background: base, border: `1px solid ${border}`, fontFamily: 'monospace',
+      },
+      badgeTone: (tone) => ({
+        fontSize: 10, padding: '2px 7px', borderRadius: 999, whiteSpace: 'nowrap', fontWeight: 600,
+        color: TONE[tone], background: `color-mix(in srgb, ${TONE[tone]} 14%, transparent)`,
+        border: `1px solid color-mix(in srgb, ${TONE[tone]} 38%, transparent)`,
+      }),
+      iconBtn: {
+        border: `1px solid ${border}`, background: surface, color: muted, borderRadius: 7,
+        width: 26, height: 26, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
+      },
+      taskbar: {
+        border: `1px solid ${border}`, borderRadius: 9, padding: '7px 9px', background: base,
+        display: 'flex', flexDirection: 'column', gap: 5,
+      },
+      taskbarRow: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 },
+      taskId: { fontFamily: 'monospace', fontSize: 10.5, color: muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 },
+      progress: { height: 5, borderRadius: 3, background: 'var(--dsw-alias-interactive-bg-hover)', overflow: 'hidden', display: 'flex' },
+      tabs: { display: 'flex', gap: 2, padding: '6px 6px 0', borderBottom: `1px solid ${border}`, background: surface },
+      tab: {
+        flex: 1, border: 'none', background: 'transparent', color: muted, cursor: 'pointer',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
+        padding: '6px 2px', fontSize: 11, borderBottom: '2px solid transparent',
+      },
+      tabActive: { color: 'var(--dsw-alias-brand-primary)', borderBottomColor: 'var(--dsw-alias-brand-primary)', fontWeight: 600 },
+      body: { flex: 1, overflow: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 10 },
+      card: { border: `1px solid ${border}`, background: surface, borderRadius: 10, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 },
+      sectionTitle: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700 },
+      label: { fontSize: 10.5, color: muted, marginBottom: 3, display: 'block' },
+      input: {
+        width: '100%', boxSizing: 'border-box', background: base, border: `1px solid ${border}`,
+        borderRadius: 7, color: text, padding: '5px 7px', fontSize: 11, outline: 'none', fontFamily: 'monospace',
+      },
+      select: {
+        width: '100%', boxSizing: 'border-box', background: base, border: `1px solid ${border}`,
+        borderRadius: 7, color: text, padding: '5px 7px', fontSize: 11, outline: 'none',
+      },
+      button: {
+        border: `1px solid ${border}`, background: surface, color: text, borderRadius: 7,
+        padding: '5px 9px', fontSize: 11, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4,
+      },
+      primary: {
+        border: 'none', background: 'var(--dsw-alias-brand-primary)', color: '#fff', borderRadius: 8,
+        padding: '8px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+      },
+      primaryDisabled: { background: 'var(--dsw-alias-interactive-bg-hover)', color: faint, cursor: 'not-allowed' },
+      dangerBtn: {
+        border: `1px solid color-mix(in srgb, ${TONE.error} 40%, transparent)`,
+        background: `color-mix(in srgb, ${TONE.error} 12%, transparent)`, color: TONE.error,
+        borderRadius: 7, padding: '4px 8px', fontSize: 10.5, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3,
+      },
+      muted: { color: muted, fontSize: 10.5, lineHeight: 1.5 },
+      mono: { fontFamily: 'monospace', fontSize: 10, color: faint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+      row: { display: 'flex', alignItems: 'center', gap: 6 },
+      col: { display: 'flex', flexDirection: 'column', gap: 6 },
+      grid2: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 },
+      warnBox: {
+        border: `1px solid color-mix(in srgb, ${TONE.warn} 35%, transparent)`,
+        background: `color-mix(in srgb, ${TONE.warn} 10%, transparent)`, color: TONE.warn,
+        borderRadius: 8, padding: '6px 8px', fontSize: 10.5, lineHeight: 1.5, display: 'flex', gap: 6,
+      },
+      errorBox: {
+        border: `1px solid color-mix(in srgb, ${TONE.error} 40%, transparent)`,
+        background: `color-mix(in srgb, ${TONE.error} 10%, transparent)`, color: TONE.error,
+        borderRadius: 8, padding: '6px 8px', fontSize: 10.5, lineHeight: 1.5, display: 'flex', gap: 6,
+      },
+      okBox: {
+        border: `1px solid color-mix(in srgb, ${TONE.success} 35%, transparent)`,
+        background: `color-mix(in srgb, ${TONE.success} 10%, transparent)`, color: TONE.success,
+        borderRadius: 8, padding: '6px 8px', fontSize: 10.5, lineHeight: 1.5, display: 'flex', gap: 6,
+      },
+      footer: {
+        borderTop: `1px solid ${border}`, background: surface, padding: '5px 10px',
+        display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 10, color: faint,
+      },
+      dot: (tone) => ({ width: 6, height: 6, borderRadius: 3, background: TONE[tone], display: 'inline-block' }),
+      layerRow: {
+        display: 'flex', alignItems: 'center', gap: 7, padding: '4px 6px', borderRadius: 7,
+        background: base, border: `1px solid ${border}`,
+      },
+      swatch: { position: 'relative', width: 22, height: 22, borderRadius: 5, overflow: 'hidden', border: '1px solid rgba(0,0,0,.25)', flex: 'none', cursor: 'pointer' },
+      hexInput: { width: 68, textAlign: 'center', fontSize: 10, fontFamily: 'monospace', padding: '3px 4px', borderRadius: 5, border: `1px solid ${border}`, background: surface, color: text, outline: 'none' },
+      thumbCard: { border: `1px solid ${border}`, background: surface, borderRadius: 9, overflow: 'hidden', cursor: 'pointer', display: 'flex', flexDirection: 'column' },
+      thumb: { width: '100%', aspectRatio: '1 / 1', objectFit: 'cover', display: 'block', background: base },
+      thumbFoot: { padding: '5px 6px', display: 'flex', flexDirection: 'column', gap: 2 },
+      lightbox: { position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 10, padding: 20 },
+      lightboxImg: { maxWidth: '92vw', maxHeight: '78vh', objectFit: 'contain', borderRadius: 8, background: '#000' },
+      logBox: {
+        fontFamily: 'monospace', fontSize: 10, lineHeight: 1.45, whiteSpace: 'pre-wrap', wordBreak: 'break-all',
+        background: base, border: `1px solid ${border}`, borderRadius: 7, padding: 7, maxHeight: 150, overflow: 'auto', color: muted,
+      },
+      banner: (tone) => ({
+        border: `1px solid color-mix(in srgb, ${TONE[tone]} 45%, transparent)`,
+        background: `color-mix(in srgb, ${TONE[tone]} 12%, transparent)`, color: TONE[tone],
+        borderRadius: 8, padding: '6px 8px', display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: 10.5, lineHeight: 1.5,
+      }),
+    }
+
+    // ------------------------------------------------------------------
+    // 工具
+    // ------------------------------------------------------------------
+    function resolve(path) {
+      try { return new URL(path, document.baseURI).toString() } catch { return path }
+    }
+    const fileUrl = (path) => resolve(`pcb/file?path=${encodeURIComponent(path)}`)
+
+    function createApi() {
+      let token = ''
+      async function call(path, options = {}) {
+        const headers = { 'content-type': 'application/json' }
+        if (token) headers['x-pcb-token'] = token
+        const res = await fetch(resolve(path), { ...options, headers })
+        let data = null
+        try { data = await res.json() } catch { /* 非 JSON */ }
+        if (!res.ok || (data && data.ok === false)) {
+          const error = new Error(data?.error?.message ?? `HTTP ${res.status}`)
+          error.code = data?.error?.code
+          throw error
+        }
+        return data?.value
+      }
+      return {
+        setToken: (value) => { token = value || '' },
+        get: (path) => call(path),
+        post: (path, body) => call(path, { method: 'POST', body: JSON.stringify(body ?? {}) }),
+        put: (path, body) => call(path, { method: 'PUT', body: JSON.stringify(body ?? {}) }),
+      }
+    }
+    const api = createApi()
+
+    const statusOf = (status) => STATUS[status] ?? { label: status === 'idle' ? '空闲' : (status || '空闲'), tone: 'muted' }
+
+    function StatusBadge({ status, pulse = false }) {
+      const meta = statusOf(status)
+      return h('span', { style: { ...C.badgeTone(meta.tone), display: 'inline-flex', alignItems: 'center', gap: 4 } }, [
+        h('span', { key: 'd', style: { ...C.dot(meta.tone), animation: pulse && meta.tone === 'brand' ? 'pulse 1.4s infinite' : 'none' } }),
+        h('span', { key: 't' }, meta.label),
+      ])
+    }
+
+    function SectionTitle({ icon, children, extra }) {
+      return h('div', { style: C.sectionTitle }, [
+        icon ? h(Icon, { key: 'i', name: icon, size: 14, style: { color: 'var(--dsw-alias-brand-primary)' } }) : null,
+        h('span', { key: 't', style: { flex: 1 } }, children),
+        extra ?? null,
+      ])
+    }
+
+    /** 5 层工艺叠层微缩预览（移植参考 UI 的 PcbStackupSwatchPreview）。 */
+    function StackupPreview({ colors }) {
+      const c = colors || {}
+      return h('div', {
+        style: {
+          position: 'relative', width: '100%', height: 86, borderRadius: 8, overflow: 'hidden',
+          border: '1px solid rgba(0,0,0,.2)', background: c.substrate || '#C9B98B',
+        },
+      }, [
+        h('svg', { key: 'svg', viewBox: '0 0 320 96', preserveAspectRatio: 'xMidYMid slice', style: { width: '100%', height: '100%', display: 'block' } }, [
+          h('defs', { key: 'defs' }, [
+            h('pattern', { key: 'p', id: `weave-${String(c.mask || '').replace('#', '')}`, width: 8, height: 8, patternUnits: 'userSpaceOnUse' }, [
+              h('path', { key: 'd', d: 'M0 4h8M4 0v8', stroke: 'rgba(0,0,0,0.08)', strokeWidth: 1 }),
+            ]),
+          ]),
+          h('rect', { key: 'base', width: 320, height: 96, fill: c.substrate || '#C9B98B' }),
+          h('rect', { key: 'weave', width: 320, height: 96, fill: `url(#weave-${String(c.mask || '').replace('#', '')})` }),
+          h('path', { key: 'mask', d: 'M48 0H320V96H48Q60 48 48 0Z', fill: c.mask || '#0B2D5B' }),
+          h('path', { key: 'poly', d: 'M110 10H245L265 30V86H110L96 72V24Z', fill: c.copper_mask || '#164B8A' }),
+          h('path', { key: 'traces', d: 'M62 26H96M62 48H96M62 70H96', stroke: c.copper_mask || '#164B8A', strokeWidth: 5, strokeLinecap: 'round' }),
+          h('g', { key: 'pads', fill: c.copper || '#E3B962' }, [
+            h('rect', { key: 'f1', x: 14, y: 14, width: 24, height: 10, rx: 2 }),
+            h('rect', { key: 'f2', x: 14, y: 32, width: 24, height: 10, rx: 2 }),
+            h('rect', { key: 'f3', x: 14, y: 50, width: 24, height: 10, rx: 2 }),
+            h('rect', { key: 'f4', x: 14, y: 68, width: 24, height: 10, rx: 2 }),
+            h('circle', { key: 'c1', cx: 135, cy: 30, r: 9 }),
+            h('circle', { key: 'c2', cx: 135, cy: 66, r: 9 }),
+            h('rect', { key: 'r1', x: 162, y: 22, width: 28, height: 14, rx: 3 }),
+            h('circle', { key: 'c3', cx: 290, cy: 28, r: 7 }),
+            h('circle', { key: 'c4', cx: 290, cy: 68, r: 7 }),
+          ]),
+          h('g', { key: 'holes', fill: c.substrate || '#C9B98B' }, [
+            h('circle', { key: 'h1', cx: 135, cy: 30, r: 3.5 }),
+            h('circle', { key: 'h2', cx: 135, cy: 66, r: 3.5 }),
+            h('circle', { key: 'h3', cx: 290, cy: 28, r: 2.8 }),
+            h('circle', { key: 'h4', cx: 290, cy: 68, r: 2.8 }),
+          ]),
+          h('g', { key: 'silk', stroke: c.silk || '#F4F7FA', fill: 'none', strokeWidth: 1.6 }, [
+            h('rect', { key: 's1', x: 156, y: 17, width: 40, height: 24, rx: 2, strokeDasharray: '3 2' }),
+            h('path', { key: 's2', d: 'M122 48h123l8 8v20h-58' }),
+            h('circle', { key: 's3', cx: 215, cy: 29, r: 6 }),
+          ]),
+          h('text', { key: 'txt', x: 160, y: 69, fill: c.silk || '#F4F7FA', fontSize: 11, fontFamily: 'monospace', fontWeight: 'bold', letterSpacing: 1 }, 'U1·PCB-REV4'),
+        ]),
+        h('div', {
+          key: 'tag',
+          style: {
+            position: 'absolute', right: 5, bottom: 5, padding: '1px 5px', borderRadius: 4,
+            fontSize: 9, fontFamily: 'monospace', background: 'rgba(0,0,0,.55)', color: 'rgba(255,255,255,.9)',
+          },
+        }, '5 层工艺预览'),
+      ])
+    }
+
+    function HexInput({ value, onCommit }) {
+      const [draft, setDraft] = useState(value)
+      useEffect(() => { setDraft(value) }, [value])
+      return h('input', {
+        style: C.hexInput,
+        value: draft,
+        maxLength: 7,
+        onChange: (e) => setDraft(e.target.value.toUpperCase()),
+        onBlur: () => {
+          if (/^#[0-9A-F]{6}$/.test(draft)) {
+            if (draft.toUpperCase() !== String(value).toUpperCase()) onCommit(draft)
+          } else {
+            setDraft(value)
+          }
+        },
+        onKeyDown: (e) => { if (e.key === 'Enter') e.currentTarget.blur() },
+      })
+    }
+
+    function PaletteCard({ palette, onColorChange, onDelete, onCopy, copied }) {
+      const sampled = palette.source === 'card'
+      return h('div', {
+        style: {
+          ...C.card,
+          borderColor: sampled ? border : `color-mix(in srgb, #8B5CF6 35%, ${border})`,
+        },
+      }, [
+        h('div', { key: 'head', style: C.row }, [
+          h('span', { key: 'n', style: { fontSize: 12, fontWeight: 700, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, palette.name),
+          h('span', {
+            key: 'b',
+            style: sampled
+              ? { ...C.badgeTone('success'), fontSize: 9 }
+              : { ...C.badgeTone('brand'), fontSize: 9, color: '#8B5CF6', borderColor: '#8B5CF655', background: '#8B5CF622' },
+          }, sampled ? '实物取样' : '自拟色系'),
+          sampled ? null : h('button', {
+            key: 'del', type: 'button', style: { ...C.iconBtn, width: 22, height: 22, color: TONE.error },
+            title: '删除此自拟色系', onClick: () => onDelete(palette.slug),
+          }, h(Icon, { name: 'trash', size: 12 })),
+        ]),
+        h(StackupPreview, { key: 'prev', colors: palette.colors }),
+        h('div', { key: 'rows', style: C.col }, LAYER_META.map((layer) => {
+          const hex = String(palette.colors[layer.key] || '#000000').toUpperCase()
+          const copyKey = `${palette.slug}-${layer.key}`
+          return h('div', { key: layer.key, style: C.layerRow }, [
+            h('label', { key: 'sw', style: { ...C.swatch, background: hex }, title: `点击调整「${layer.label}」（立即生效）` }, [
+              h('input', {
+                key: 'i', type: 'color', value: hex,
+                style: { opacity: 0, width: '100%', height: '100%', cursor: 'pointer' },
+                onChange: (e) => onColorChange(palette.slug, layer.key, e.target.value.toUpperCase()),
+              }),
+            ]),
+            h('div', { key: 't', style: { flex: 1, minWidth: 0 } }, [
+              h('div', { key: 'l', style: { fontSize: 10.5, fontWeight: 600 } }, layer.label),
+              h('div', { key: 'd', style: { fontSize: 9, color: faint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, layer.desc),
+            ]),
+            h(HexInput, { key: 'hex', value: hex, onCommit: (v) => onColorChange(palette.slug, layer.key, v) }),
+            h('button', {
+              key: 'copy', type: 'button', style: { ...C.iconBtn, width: 20, height: 20, border: 'none', background: 'transparent' },
+              title: '复制色值', onClick: () => onCopy(hex, copyKey),
+            }, h(Icon, { name: copied === copyKey ? 'check' : 'copy', size: 11, style: { color: copied === copyKey ? TONE.success : faint } })),
+          ])
+        })),
+      ])
+    }
+
+    // ------------------------------------------------------------------
+    // 顶部
+    // ------------------------------------------------------------------
+    function TopTask({ job, counts, onCancel, onGoto }) {
+      if (!job) {
+        return h('div', { style: C.taskbar }, [
+          h('div', { key: 'r', style: C.taskbarRow }, [
+            h(StatusBadge, { key: 'b', status: 'idle' }),
+            h('span', { key: 't', style: { ...C.muted, flex: 1 } }, '暂无任务，去「生成参数」开始。'),
+          ]),
+        ])
+      }
+      const stats = job.stats ?? { succeeded: 0, failed: 0, total: job.items?.length ?? 0 }
+      const total = Math.max(1, stats.total || job.items?.length || 1)
+      const done = stats.succeeded ?? 0
+      const failed = stats.failed ?? 0
+      const processed = done + failed
+      const running = job.status === 'running' || job.status === 'queued' || job.status === 'cancel_requested'
+      return h('div', { style: C.taskbar }, [
+        h('div', { key: 'r1', style: C.taskbarRow }, [
+          h(StatusBadge, { key: 'b', status: job.status, pulse: true }),
+          h('button', {
+            key: 'id', type: 'button', style: { ...C.taskId, background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer' },
+            title: '查看任务详情', onClick: onGoto,
+          }, `#${job.id}`),
+          running
+            ? h('button', { key: 'c', type: 'button', style: C.dangerBtn, onClick: onCancel }, [h(Icon, { key: 'i', name: 'square', size: 10 }), '取消'])
+            : h('button', { key: 'n', type: 'button', style: { ...C.button, padding: '3px 7px', fontSize: 10 }, onClick: onGoto }, [h(Icon, { key: 'i', name: 'play', size: 10 }), '新建']),
+        ]),
+        h('div', { key: 'r2', style: C.taskbarRow }, [
+          h('div', { key: 'p', style: { ...C.progress, flex: 1 } }, [
+            h('div', { key: 's', style: { width: `${Math.round((done / total) * 100)}%`, background: TONE.success, transition: 'width .3s' } }),
+            h('div', { key: 'f', style: { width: `${Math.round((failed / total) * 100)}%`, background: TONE.error, transition: 'width .3s' } }),
+          ]),
+          h('span', { key: 't', style: { ...C.mono, flex: 'none' } }, `${processed}/${total}`),
+        ]),
+        counts ? h('div', { key: 'r3', style: { ...C.mono, display: 'flex', gap: 8 } }, [
+          h('span', { key: 's', style: { color: TONE.success } }, `成功 ${done}`),
+          h('span', { key: 'f', style: { color: TONE.error } }, `失败 ${failed}`),
+        ]) : null,
+      ])
+    }
+
+    function Banner({ alert, onClose }) {
+      if (!alert) return null
+      const tone = alert.type === 'success' ? 'success' : alert.type === 'error' ? 'error' : alert.type === 'warning' ? 'warn' : 'brand'
+      return h('div', { style: C.banner(tone) }, [
+        h(Icon, { key: 'i', name: alert.type === 'success' ? 'check' : alert.type === 'error' ? 'x' : alert.type === 'warning' ? 'alert' : 'info', size: 13, style: { marginTop: 1 } }),
+        h('div', { key: 'b', style: { flex: 1 } }, [
+          h('div', { key: 't', style: { fontWeight: 700 } }, alert.title),
+          alert.detail ? h('div', { key: 'd', style: { marginTop: 2, opacity: 0.9, fontFamily: 'inherit' } }, alert.detail) : null,
+        ]),
+        h('button', { key: 'x', type: 'button', style: { ...C.iconBtn, width: 18, height: 18, border: 'none', background: 'transparent', color: 'inherit' }, onClick: onClose }, h(Icon, { name: 'x', size: 11 })),
+      ])
+    }
+
+    // ------------------------------------------------------------------
+    // 色号库
+    // ------------------------------------------------------------------
+    function PalettePane({ snapshot, onColorChange, onDelete, onCopy, copied, onAdd, versionText, busy }) {
+      if (!snapshot) return h('div', { style: C.body }, h('div', { style: C.muted }, '色号库加载中…'))
+      const sampled = snapshot.palettes.filter((p) => p.source === 'card')
+      const custom = snapshot.palettes.filter((p) => p.source !== 'card')
+      return h('div', { style: C.body }, [
+        h('div', { key: 'head', style: C.card }, [
+          h(SectionTitle, { key: 't', icon: 'palette' }, 'PCB 工艺色号库'),
+          h('div', { key: 'meta', style: C.row }, [
+            h('span', { key: 'v', style: C.badge }, `revision ${snapshot.revision}`),
+            versionText ? h('span', { key: 's', style: { ...C.muted, color: TONE.success, display: 'inline-flex', alignItems: 'center', gap: 3 } }, [h(Icon, { key: 'c', name: 'check', size: 10 }), versionText]) : null,
+            h('span', { key: 'f', style: { flex: 1 } }),
+            h('button', { key: 'a', type: 'button', style: C.button, onClick: onAdd, disabled: busy }, [h(Icon, { key: 'i', name: 'plus', size: 11 }), '新增']),
+          ]),
+          h('div', { key: 'warn', style: C.warnBox }, [
+            h(Icon, { key: 'i', name: 'alert', size: 12, style: { marginTop: 1 } }),
+            h('span', { key: 't' }, '基准色号为实物样板分光取样，受阻焊批次、覆铜厚度与屏幕校准影响存在色差；改色后立即生效并保存。'),
+          ]),
+        ]),
+        h('div', { key: 'sec1', style: { ...C.muted, display: 'flex', alignItems: 'center', gap: 5 } }, [
+          h('span', { key: 'bar', style: { width: 3, height: 12, borderRadius: 2, background: TONE.success } }),
+          h('span', { key: 't', style: { fontWeight: 700, color: text } }, '实物取样色卡'),
+          h('span', { key: 'c', style: C.badge }, `${sampled.length} 套`),
+        ]),
+        ...sampled.map((p) => h(PaletteCard, { key: p.slug, palette: p, onColorChange, onDelete, onCopy, copied })),
+        h('div', { key: 'sec2', style: { ...C.muted, display: 'flex', alignItems: 'center', gap: 5, marginTop: 2 } }, [
+          h('span', { key: 'bar', style: { width: 3, height: 12, borderRadius: 2, background: '#8B5CF6' } }),
+          h('span', { key: 't', style: { fontWeight: 700, color: text } }, '自拟色系'),
+          h('span', { key: 'c', style: C.badge }, `${custom.length} 套`),
+        ]),
+        custom.length === 0
+          ? h('div', { key: 'empty', style: { ...C.card, alignItems: 'center', padding: 14, borderStyle: 'dashed' } }, [
+              h(Icon, { key: 'i', name: 'sparkles', size: 20, style: { color: '#8B5CF6' } }),
+              h('div', { key: 't', style: { ...C.muted, textAlign: 'center' } }, '暂无自拟色系。点「新增」基于现有色卡创建。'),
+            ])
+          : custom.map((p) => h(PaletteCard, { key: p.slug, palette: p, onColorChange, onDelete, onCopy, copied })),
+      ])
+    }
+
+    // ------------------------------------------------------------------
+    // 生成参数
+    // ------------------------------------------------------------------
+    function ParamsPane({
+      form, setForm, palettes, prompt, promptBusy, promptState,
+      onLoadPrompt, onResetPrompt, onRun, runBusy, runError, activeJob,
+      workflows, workflowId, setWorkflowId, onOpenComfy,
+    }) {
+      const list = palettes?.palettes ?? []
+      const paletteOptions = list.map((p) => ({
+        value: p.slug,
+        label: `${p.name}（${p.source === 'card' ? '实物取样' : '自拟'} · ${String(p.colors.mask).toUpperCase()}）`,
+      }))
+      const selected = list.find((p) => p.slug === form.palette) ?? list[0]
+      const wf = (workflows?.workflows ?? []).find((w) => w.id === workflowId) ?? workflows?.workflows?.[0]
+      const running = activeJob && ['running', 'queued', 'cancel_requested'].includes(activeJob.status)
+      const canRun = !running && !runBusy && wf?.valid !== false
+      const runLabel = runBusy ? '启动中…' : running ? '当前已有任务运行中…' : wf?.valid === false ? '工作流映射无效（无法启动）' : form.mode === 'batch' ? `启动批量生成（共 ${form.count} 张）` : '启动单张生成'
+      const displayPrompt = form.prompt && form.prompt !== '' ? form.prompt : prompt
+      return h('div', { style: C.body }, [
+        h('div', { key: 'run', style: C.card }, [
+          h('div', { key: 'h', style: C.row }, [
+            h(SectionTitle, { key: 't', icon: 'sliders' }, '运行参数'),
+            h('div', { key: 'm', style: { display: 'flex', padding: 2, borderRadius: 7, border: `1px solid ${border}`, background: base } }, [
+              h('button', {
+                key: 'b', type: 'button',
+                style: { ...C.tab, flex: 'none', padding: '3px 8px', borderBottom: 'none', borderRadius: 5, ...(form.mode === 'batch' ? { background: 'var(--dsw-alias-brand-primary)', color: '#fff' } : {}) },
+                onClick: () => setForm({ ...form, mode: 'batch' }),
+              }, '批量'),
+              h('button', {
+                key: 's', type: 'button',
+                style: { ...C.tab, flex: 'none', padding: '3px 8px', borderBottom: 'none', borderRadius: 5, ...(form.mode === 'one' ? { background: 'var(--dsw-alias-brand-primary)', color: '#fff' } : {}) },
+                onClick: () => setForm({ ...form, mode: 'one' }),
+              }, '单张'),
+            ]),
+          ]),
+          form.mode === 'batch'
+            ? h('div', { key: 'batch', style: C.col }, [
+                h('div', { key: 'dir' }, [
+                  h('label', { key: 'l', style: C.label }, '原图目录'),
+                  h('input', { key: 'i', style: C.input, value: form.input, onChange: (e) => setForm({ ...form, input: e.target.value }) }),
+                ]),
+                h('div', { key: 'sc', style: C.grid2 }, [
+                  h('div', { key: 's' }, [
+                    h('label', { key: 'l', style: C.label }, '起始序号'),
+                    h('input', { key: 'i', style: C.input, type: 'number', min: 1, value: form.start, onChange: (e) => setForm({ ...form, start: Number(e.target.value) || 1 }) }),
+                  ]),
+                  h('div', { key: 'c' }, [
+                    h('label', { key: 'l', style: C.label }, '生成数量'),
+                    h('input', { key: 'i', style: C.input, type: 'number', min: 1, max: 50, value: form.count, onChange: (e) => setForm({ ...form, count: Number(e.target.value) || 1 }) }),
+                  ]),
+                ]),
+              ])
+            : h('div', { key: 'one' }, [
+                h('label', { key: 'l', style: C.label }, '图片路径'),
+                h('input', { key: 'i', style: C.input, value: form.image, placeholder: '绝对路径', onChange: (e) => setForm({ ...form, image: e.target.value }) }),
+              ]),
+          h('div', { key: 'pal' }, [
+            h('label', { key: 'l', style: C.label }, '默认色系'),
+            h('select', { key: 's', style: C.select, value: form.palette, onChange: (e) => { setForm({ ...form, palette: e.target.value }); onLoadPrompt(e.target.value) } },
+              paletteOptions.map((o) => h('option', { key: o.value, value: o.value }, o.label))),
+          ]),
+          h('div', { key: 'seed', style: C.row }, [
+            h('div', { key: 'w', style: { flex: 1 } }, [
+              h('label', { key: 'l', style: C.label }, '随机种子 (Seed)'),
+              h('input', { key: 'i', style: C.input, type: 'number', value: form.seed, onChange: (e) => setForm({ ...form, seed: Number(e.target.value) || 0 }) }),
+            ]),
+            h('button', {
+              key: 'd', type: 'button', style: { ...C.button, alignSelf: 'flex-end' }, title: '随机种子',
+              onClick: () => setForm({ ...form, seed: Math.floor(1e7 + Math.random() * 9e7) }),
+            }, h(Icon, { name: 'dice', size: 13 })),
+          ]),
+          h('div', { key: 'reuse', style: { ...C.layerRow, padding: '6px 7px' } }, [
+            h('div', { key: 't', style: { flex: 1 } }, [
+              h('div', { key: 'a', style: { fontSize: 10.5, fontWeight: 600 } }, '复用生成稿'),
+              h('div', { key: 'b', style: { fontSize: 9, color: faint } }, '目录内已有中间底稿时跳过重绘'),
+            ]),
+            h('button', {
+              key: 'sw', type: 'button', role: 'switch', 'aria-checked': form.reuse,
+              style: { width: 34, height: 18, borderRadius: 9, border: 'none', cursor: 'pointer', padding: 2, background: form.reuse ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-interactive-bg-hover)' },
+              onClick: () => setForm({ ...form, reuse: !form.reuse }),
+            }, h('div', {
+              key: 'k', style: { width: 14, height: 14, borderRadius: 7, background: '#fff', transition: 'transform .2s', transform: form.reuse ? 'translateX(16px)' : 'translateX(0)' },
+            })),
+          ]),
+          runError ? h('div', { key: 'err', style: C.errorBox }, [h(Icon, { key: 'i', name: 'alert', size: 12 }), h('span', { key: 't' }, runError)]) : null,
+          h('button', {
+            key: 'go', type: 'button', style: { ...C.primary, ...(canRun ? {} : C.primaryDisabled) },
+            disabled: !canRun, onClick: onRun,
+          }, [h(Icon, { key: 'i', name: 'play', size: 13 }), runLabel]),
+        ]),
+        h('div', { key: 'prompt', style: C.card }, [
+          h('div', { key: 'h', style: C.row }, [
+            h(SectionTitle, { key: 't', icon: 'sparkles' }, '提示词配置'),
+            selected ? h('span', {
+              key: 'p', style: {
+                display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 9.5, padding: '1px 6px', borderRadius: 5,
+                border: `1px solid ${selected.colors.mask}`, background: `${selected.colors.mask}22`, color: text,
+              },
+            }, [h('span', { key: 'd', style: { width: 7, height: 7, borderRadius: 4, background: selected.colors.mask } }), selected.name]) : null,
+            h('button', { key: 'r', type: 'button', style: { ...C.button, padding: '3px 6px', fontSize: 9.5 }, onClick: onResetPrompt }, [h(Icon, { key: 'i', name: 'rotate', size: 10 }), '恢复默认']),
+          ]),
+          h('textarea', {
+            key: 'box', style: { ...C.input, minHeight: 110, resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.5 },
+            value: displayPrompt, disabled: promptBusy,
+            placeholder: '留空则使用所选色系的默认提示词',
+            onChange: (e) => setForm((prev) => ({ ...prev, prompt: e.target.value })),
+          }),
+          h('div', { key: 'm', style: { ...C.muted, display: 'flex', justifyContent: 'space-between', gap: 8 } }, [
+            h('span', { key: 'l' }, '留空自动使用默认值'),
+            h('span', { key: 's', style: { fontFamily: 'monospace' } }, promptState),
+          ]),
+        ]),
+        h('div', { key: 'wf', style: C.card }, [
+          h('div', { key: 'h', style: C.row }, [
+            h(SectionTitle, { key: 't', icon: 'layers' }, 'ComfyUI 工作流'),
+            h('button', { key: 'o', type: 'button', style: { ...C.button, padding: '3px 6px', fontSize: 9.5 }, onClick: onOpenComfy }, [h('span', { key: 's' }, '打开'), h(Icon, { key: 'i', name: 'external', size: 10 })]),
+          ]),
+          h('select', { key: 'sel', style: C.select, value: workflowId, onChange: (e) => setWorkflowId(e.target.value) },
+            (workflows?.workflows ?? []).map((w) => h('option', { key: w.id, value: w.id }, `${w.file} ${w.valid ? '✓ 有效' : '✗ 异常'}`))),
+          wf ? h('div', { key: 'desc', style: C.muted }, `节点 ${wf.nodes.length} 个 · 映射${wf.valid ? '有效' : '无效'}`) : null,
+          wf?.valid === false
+            ? h('div', { key: 'bad', style: C.errorBox }, [h(Icon, { key: 'i', name: 'shield', size: 12 }), h('span', { key: 't' }, wf.errors?.join('；') || '节点映射无效')])
+            : h('div', { key: 'ok', style: C.okBox }, [h(Icon, { key: 'i', name: 'check', size: 12 }), h('span', { key: 't' }, '节点映射有效')]),
+          wf ? h('div', { key: 'nodes', style: { display: 'flex', flexDirection: 'column', gap: 5 } }, wf.nodes.map((n) => h('div', {
+            key: n.id,
+            style: { ...C.layerRow, alignItems: 'flex-start', flexDirection: 'column', gap: 2, padding: '5px 6px' },
+          }, [
+            h('div', { key: 'h', style: { display: 'flex', alignItems: 'center', gap: 6, width: '100%' } }, [
+              h('span', { key: 'id', style: { fontFamily: 'monospace', fontSize: 9.5, color: 'var(--dsw-alias-brand-primary)', fontWeight: 700 } }, `#${n.id}`),
+              h('span', { key: 't', style: { fontFamily: 'monospace', fontSize: 9.5, color: muted, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, n.class_type),
+            ]),
+            n.title ? h('div', { key: 'ti', style: { fontSize: 10 } }, n.title) : null,
+            Object.keys(n.inputs || {}).length
+              ? h('div', { key: 'p', style: { ...C.mono, whiteSpace: 'normal', wordBreak: 'break-all' } },
+                  Object.entries(n.inputs).map(([k, v]) => `${k}=${String(v).slice(0, 48)}`).join(', '))
+              : null,
+          ]))) : null,
+        ]),
+      ])
+    }
+
+    // ------------------------------------------------------------------
+    // 作品图库
+    // ------------------------------------------------------------------
+    function GalleryPane({ kind, setKind, gallery, palettes, jobs, paletteFilter, setPaletteFilter, onOpen, loading }) {
+      const items = gallery?.items ?? []
+      const groups = gallery?.groups ?? []
+      const paletteList = palettes?.palettes ?? []
+      const paletteOf = (dir) => {
+        const match = String(dir).match(/job_\d+_\d+_[0-9a-f]+/)
+        if (!match) return null
+        const job = (jobs ?? []).find((j) => j.id === match[0])
+        return job?.request?.palette ?? null
+      }
+      const filteredGroups = groups.filter((g) => paletteFilter === 'all' || paletteOf(g.dir) === paletteFilter)
+      const filteredItems = items
+      const isEmpty = kind === 'final' ? filteredGroups.length === 0 : filteredItems.length === 0
+      return h('div', { style: C.body }, [
+        h('div', { key: 'filter', style: C.card }, [
+          h('div', { key: 'cats', style: { display: 'flex', gap: 4 } }, [
+            [['source', '原图'], ['generated', '生成图'], ['final', '成品']].map(([value, label]) => h('button', {
+              key: value, type: 'button',
+              style: {
+                ...C.button, flex: 1, justifyContent: 'center', padding: '5px 4px', fontSize: 10.5,
+                ...(kind === value ? { borderColor: 'var(--dsw-alias-brand-primary)', color: 'var(--dsw-alias-brand-primary)', background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent)' } : {}),
+              },
+              onClick: () => setKind(value),
+            }, label)),
+          ]),
+          h('select', {
+            key: 'pal', style: C.select, value: paletteFilter,
+            onChange: (e) => setPaletteFilter(e.target.value),
+          }, [
+            h('option', { key: 'all', value: 'all' }, '全部色系'),
+            ...paletteList.map((p) => h('option', { key: p.slug, value: p.slug }, p.name)),
+          ]),
+        ]),
+        loading ? h('div', { key: 'l', style: C.muted }, '加载中…') : null,
+        !loading && isEmpty
+          ? h('div', { key: 'empty', style: { ...C.card, alignItems: 'center', padding: 18, borderStyle: 'dashed' } }, [
+              h(Icon, { key: 'i', name: 'images', size: 22, style: { color: faint } }),
+              h('div', { key: 't', style: { ...C.muted, textAlign: 'center' } }, '当前分类下暂无作品。去「生成参数」跑一张，结果会自动归档。'),
+            ])
+          : null,
+        kind === 'final'
+          ? filteredGroups.map((group) => h('div', { key: group.dir, style: C.card }, [
+              h('div', { key: 'h', style: C.row }, [
+                h('span', { key: 'n', style: { ...C.mono, flex: 1, whiteSpace: 'normal', wordBreak: 'break-all' } }, group.name),
+                h('span', { key: 'c', style: C.badge }, '4 件套'),
+              ]),
+              h('div', { key: 'g', style: C.grid2 }, group.files.map((file) => h('button', {
+                key: file.path, type: 'button',
+                style: { border: `1px solid ${border}`, borderRadius: 7, overflow: 'hidden', padding: 0, cursor: 'pointer', background: base },
+                onClick: () => onOpen({ files: group.files, index: group.files.indexOf(file), title: group.name }),
+              }, [
+                h('img', { key: 'i', src: fileUrl(file.path), loading: 'lazy', alt: file.name, style: C.thumb }),
+                h('div', { key: 'l', style: { padding: '2px 5px', fontSize: 9, color: muted, textAlign: 'center' } }, file.name.replace(/^\d+_/, '').replace(/\.png$/, '')),
+              ]))),
+            ]))
+          : h('div', { key: 'grid', style: C.grid2 }, filteredItems.map((file) => h('button', {
+              key: file.path, type: 'button', style: C.thumbCard,
+              onClick: () => onOpen({ files: [{ path: file.path, name: file.name }], index: 0, title: file.name }),
+            }, [
+              h('img', { key: 'i', src: fileUrl(file.path), loading: 'lazy', alt: file.name, style: C.thumb }),
+              h('div', { key: 'f', style: C.thumbFoot }, [
+                h('div', { key: 'n', style: { ...C.mono, whiteSpace: 'normal', wordBreak: 'break-all', fontSize: 9 } }, file.name.length > 30 ? `${file.name.slice(0, 28)}…` : file.name),
+              ]),
+            ]))),
+      ])
+    }
+
+    // ------------------------------------------------------------------
+    // 运行记录
+    // ------------------------------------------------------------------
+    function RunsPane({ jobs, selected, onSelect, logTail, onCancel, onRefresh }) {
+      const list = jobs ?? []
+      const task = selected
+      return h('div', { style: C.body }, [
+        h('div', { key: 'list', style: C.card }, [
+          h('div', { key: 'h', style: C.row }, [
+            h(SectionTitle, { key: 't', icon: 'history' }, '任务列表'),
+            h('span', { key: 'c', style: C.badge }, `${list.length} 条`),
+            h('button', { key: 'r', type: 'button', style: { ...C.iconBtn, width: 22, height: 22 }, title: '刷新', onClick: onRefresh }, h(Icon, { name: 'refresh', size: 12 })),
+          ]),
+          list.length === 0 ? h('div', { key: 'e', style: { ...C.muted, padding: 8, textAlign: 'center' } }, '暂无任务记录') : null,
+          ...list.map((job) => {
+            const stats = job.stats ?? { succeeded: 0, failed: 0, total: job.items?.length ?? 0 }
+            const total = Math.max(1, stats.total || 1)
+            const done = (stats.succeeded ?? 0) + (stats.failed ?? 0)
+            const active = task?.id === job.id
+            return h('div', {
+              key: job.id,
+              onClick: () => onSelect(job.id),
+              style: {
+                ...C.layerRow, flexDirection: 'column', alignItems: 'stretch', gap: 4, cursor: 'pointer', padding: '6px 7px',
+                ...(active ? { borderColor: 'var(--dsw-alias-brand-primary)', background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, transparent)' } : {}),
+              },
+            }, [
+              h('div', { key: 'h', style: C.row }, [
+                h('span', { key: 'id', style: { ...C.mono, flex: 1, whiteSpace: 'normal', wordBreak: 'break-all', fontSize: 9.5 } }, `#${job.id}`),
+                h(StatusBadge, { key: 's', status: job.status }),
+              ]),
+              h('div', { key: 'm', style: { ...C.muted, display: 'flex', justifyContent: 'space-between', gap: 6 } }, [
+                h('span', { key: 'p' }, `${job.mode === 'batch' ? '批量' : '单张'} · ${job.request?.palette ?? ''}`),
+                h('span', { key: 'n', style: { fontFamily: 'monospace' } }, `${done}/${total}`),
+              ]),
+              h('div', { key: 'b', style: C.progress }, [
+                h('div', { key: 's', style: { width: `${Math.round(((stats.succeeded ?? 0) / total) * 100)}%`, background: TONE.success } }),
+                h('div', { key: 'f', style: { width: `${Math.round(((stats.failed ?? 0) / total) * 100)}%`, background: TONE.error } }),
+              ]),
+              job.status === 'running' || job.status === 'queued'
+                ? h('div', { key: 'c', style: { display: 'flex', justifyContent: 'flex-end' } }, [
+                    h('button', {
+                      key: 'x', type: 'button', style: C.dangerBtn,
+                      onClick: (e) => { e.stopPropagation(); onCancel(job.id) },
+                    }, [h(Icon, { key: 'i', name: 'square', size: 9 }), '取消运行']),
+                  ])
+                : null,
+            ])
+          }),
+        ]),
+        task ? h('div', { key: 'detail', style: C.card }, [
+          h('div', { key: 'h', style: C.row }, [
+            h('span', { key: 'id', style: { fontFamily: 'monospace', fontSize: 11, fontWeight: 700, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' } }, `#${task.id}`),
+            h(StatusBadge, { key: 's', status: task.status, pulse: true }),
+            task.status === 'running' || task.status === 'queued'
+              ? h('button', { key: 'c', type: 'button', style: C.dangerBtn, onClick: () => onCancel(task.id) }, [h(Icon, { key: 'i', name: 'square', size: 9 }), '取消'])
+              : null,
+          ]),
+          h('div', { key: 'meta', style: C.col }, [
+            h('div', { key: 'd', style: C.row }, [
+              h('span', { key: 'l', style: { ...C.muted, width: 40, flex: 'none' } }, '输出'),
+              h('span', { key: 'v', style: { ...C.mono, flex: 1, whiteSpace: 'normal', wordBreak: 'break-all' } }, task.outDir ?? ''),
+            ]),
+            h('div', { key: 's', style: C.row }, [
+              h('span', { key: 'l', style: { ...C.muted, width: 40, flex: 'none' } }, '统计'),
+              h('span', { key: 'v', style: { ...C.mono, flex: 1 } }, `成功 ${task.stats?.succeeded ?? 0} · 失败 ${task.stats?.failed ?? 0} · 共 ${task.stats?.total ?? 0}`),
+            ]),
+          ]),
+          h('div', { key: 'items', style: C.col }, (task.items ?? []).map((item) => h('div', {
+            key: item.index,
+            style: { ...C.layerRow, alignItems: 'flex-start', gap: 5, padding: '4px 6px' },
+          }, [
+            h('span', { key: 'i', style: { ...C.mono, width: 18, flex: 'none' } }, `#${item.index}`),
+            h('div', { key: 'm', style: { flex: 1, minWidth: 0 } }, [
+              h('div', { key: 's', style: { ...C.mono, whiteSpace: 'normal', wordBreak: 'break-all', fontSize: 9.5 } }, String(item.source ?? '').split(/[\\/]/).pop() || ''),
+              item.error ? h('div', { key: 'e', style: { fontSize: 9, color: TONE.error, lineHeight: 1.4 } }, item.error) : null,
+            ]),
+            h('span', {
+              key: 'st',
+              style: { fontSize: 9, color: item.state === 'done' ? TONE.success : item.state === 'failed' ? TONE.error : TONE.warn, flex: 'none' },
+            }, item.state === 'done' ? '成功' : item.state === 'failed' ? '失败' : item.state === 'running' ? '处理中' : '等待'),
+          ]))),
+          h('div', { key: 'log', style: C.logBox }, (logTail ?? []).join('\n') || '（暂无日志）'),
+        ]) : null,
+      ])
+    }
+
+    // ------------------------------------------------------------------
+    // 主面板
+    // ------------------------------------------------------------------
+    function Panel() {
+      const [pane, setPane] = useState('palettes')
+      const [health, setHealth] = useState(null)
+      const [palettes, setPalettes] = useState(null)
+      const [paletteBusy, setPaletteBusy] = useState(false)
+      const [versionText, setVersionText] = useState('')
+      const [copied, setCopied] = useState('')
+      const [alert, setAlert] = useState(null)
+      const [jobs, setJobs] = useState([])
+      const [selectedJob, setSelectedJob] = useState(null)
+      const [logTail, setLogTail] = useState([])
+      const [galleryKind, setGalleryKind] = useState('final')
+      const [gallery, setGallery] = useState(null)
+      const [galleryLoading, setGalleryLoading] = useState(false)
+      const [galleryPalette, setGalleryPalette] = useState('all')
+      const [workflows, setWorkflows] = useState(null)
+      const [workflowId, setWorkflowId] = useState('')
+      const [prompt, setPrompt] = useState('')
+      const [promptBusy, setPromptBusy] = useState(false)
+      const [runBusy, setRunBusy] = useState(false)
+      const [runError, setRunError] = useState('')
+      const [lightbox, setLightbox] = useState(null)
+      const [form, setForm] = useState({
+        mode: 'batch', input: '', image: '', start: 1, count: 3, palette: 'blue',
+        reuse: false, seed: 20261206, maxPixels: null, prompt: '',
+      })
+
+      const showAlert = useCallback((type, title, detail = '', autoMs = 0) => {
+        setAlert({ type, title, detail })
+        if (autoMs > 0) setTimeout(() => setAlert((prev) => (prev && prev.title === title ? null : prev)), autoMs)
+      }, [])
+
+      const refreshHealth = useCallback(async () => {
+        try {
+          const value = await api.get('pcb/health')
+          api.setToken(value.token)
+          setHealth(value)
+          setForm((prev) => (prev.input ? prev : { ...prev, input: value.config?.inputDir ?? '' }))
+        } catch (error) {
+          setHealth({ error: error.message })
+        }
+      }, [])
+
+      const refreshPalettes = useCallback(async () => {
+        try {
+          setPalettes(await api.get('pcb/palettes'))
+        } catch (error) {
+          showAlert('error', '读取色号库失败', error.message)
+        }
+      }, [showAlert])
+
+      const refreshJobs = useCallback(async () => {
+        try {
+          const value = await api.get('pcb/jobs')
+          const list = value.jobs ?? []
+          setJobs(list)
+          setSelectedJob((prev) => {
+            const current = prev ? list.find((j) => j.id === prev.id) : null
+            const running = list.find((j) => ['running', 'queued', 'cancel_requested'].includes(j.status))
+            return current ?? running ?? list[0] ?? null
+          })
+        } catch { /* 轮询失败不打扰 */ }
+      }, [])
+
+      useEffect(() => {
+        void refreshHealth(); void refreshPalettes(); void refreshJobs()
+        const timer = setInterval(() => { void refreshHealth(); void refreshJobs() }, 5000)
+        return () => clearInterval(timer)
+      }, [refreshHealth, refreshPalettes, refreshJobs])
+
+      // 选中任务详情轮询
+      useEffect(() => {
+        if (!selectedJob?.id) { setLogTail([]); return }
+        let alive = true
+        const load = async () => {
+          try {
+            const value = await api.get(`pcb/jobs/${selectedJob.id}`)
+            if (!alive) return
+            setLogTail(value.logTail ?? [])
+            setSelectedJob(value)
+          } catch { /* 忽略 */ }
+        }
+        void load()
+        const timer = setInterval(load, 1500)
+        return () => { alive = false; clearInterval(timer) }
+      }, [selectedJob?.id])
+
+      // 提示词：按色系加载
+      const loadPrompt = useCallback(async (slug) => {
+        setPromptBusy(true)
+        try {
+          const value = await api.get(`pcb/prompt?palette=${slug}`)
+          setPrompt(value.prompt ?? '')
+          setForm((prev) => ({ ...prev, prompt: '' }))
+        } catch (error) {
+          showAlert('error', '读取提示词失败', error.message)
+        } finally {
+          setPromptBusy(false)
+        }
+      }, [showAlert])
+
+      useEffect(() => { void loadPrompt(form.palette) }, [form.palette, loadPrompt])
+
+      // 工作流
+      useEffect(() => {
+        if (pane !== 'params' || workflows) return
+        void api.get('pcb/workflows').then((value) => {
+          setWorkflows(value)
+          setWorkflowId(value.workflows?.[0]?.id ?? '')
+        }).catch(() => {})
+      }, [pane, workflows])
+
+      // 图库
+      useEffect(() => {
+        if (pane !== 'gallery') return
+        setGalleryLoading(true)
+        void api.get(`pcb/gallery?kind=${galleryKind}`).then(setGallery).catch(() => setGallery(null)).finally(() => setGalleryLoading(false))
+      }, [pane, galleryKind])
+
+      const changeColor = useCallback(async (slug, field, value) => {
+        if (!palettes) return
+        setPaletteBusy(true)
+        try {
+          const next = await api.put('pcb/palettes', { slug, field, value, expectedRevision: palettes.revision })
+          setPalettes(next)
+          const time = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+          setVersionText(`已保存 ${value} · ${time}`)
+          showAlert('success', '色号已保存', `${slug}.${field} = ${value}`, 2500)
+        } catch (error) {
+          if (error.code === 'revision_conflict') {
+            showAlert('error', '保存冲突（409）', '色号库在别处被改过，已重新加载，请再改一次。')
+            await refreshPalettes()
+          } else {
+            showAlert('error', '保存失败', error.message)
+          }
+        } finally {
+          setPaletteBusy(false)
+        }
+      }, [palettes, refreshPalettes, showAlert])
+
+      const addPalette = useCallback(async () => {
+        if (!palettes) return
+        const name = window.prompt('新色系名称（基于当前第一个色卡复制）', '自拟色系')
+        if (!name) return
+        const base = palettes.palettes[0]
+        const slug = `custom-${Date.now().toString(36)}`
+        try {
+          const next = await api.put('pcb/palettes', {
+            palettes: [...palettes.palettes, { ...base, slug, name, source: 'custom', description: '自拟色系' }],
+            expectedRevision: palettes.revision,
+          })
+          setPalettes(next)
+          showAlert('success', `已新增自拟色系「${name}」`, '', 3000)
+        } catch (error) {
+          showAlert('error', '新增失败', error.message)
+        }
+      }, [palettes, showAlert])
+
+      const deletePalette = useCallback(async (slug) => {
+        if (!palettes) return
+        const target = palettes.palettes.find((p) => p.slug === slug)
+        if (!target || target.source === 'card') {
+          showAlert('warning', '实物取样色卡受保护', '内置的 5 套取样色卡不可删除。')
+          return
+        }
+        try {
+          const next = await api.put('pcb/palettes', {
+            palettes: palettes.palettes.filter((p) => p.slug !== slug),
+            expectedRevision: palettes.revision,
+          })
+          setPalettes(next)
+          showAlert('success', `已删除「${target.name}」`, '', 3000)
+        } catch (error) {
+          showAlert('error', '删除失败', error.message)
+        }
+      }, [palettes, showAlert])
+
+      const copyText = useCallback((text, key) => {
+        navigator.clipboard?.writeText(text)
+        setCopied(key)
+        setTimeout(() => setCopied(''), 1500)
+      }, [])
+
+      const run = useCallback(async () => {
+        setRunBusy(true)
+        setRunError('')
+        try {
+          const payload = { ...form }
+          if (!payload.prompt || payload.prompt.trim() === '') delete payload.prompt
+          const value = await api.post('pcb/run', payload)
+          showAlert('success', `任务已启动 #${value.jobId}`, value.reused ? '命中已有任务（幂等）' : '', 3500)
+          setSelectedJob({ id: value.jobId, status: value.status, outDir: value.outDir, stats: value.stats, items: value.items })
+          setPane('runs')
+          await refreshJobs()
+        } catch (error) {
+          setRunError(error.message)
+          showAlert('error', '启动失败', error.message)
+        } finally {
+          setRunBusy(false)
+        }
+      }, [form, refreshJobs, showAlert])
+
+      const cancelJob = useCallback(async (jobId) => {
+        try {
+          await api.post(`pcb/jobs/${jobId}/cancel`)
+          showAlert('warning', `任务 #${jobId} 已取消`, '已保留已完成的输出。', 3000)
+          await refreshJobs()
+        } catch (error) {
+          showAlert('error', '取消失败', error.message)
+        }
+      }, [refreshJobs, showAlert])
+
+      const activeJob = jobs.find((j) => ['running', 'queued', 'cancel_requested'].includes(j.status)) ?? jobs[0] ?? null
+      const comfy = health?.comfy
+      const promptState = form.prompt && form.prompt.trim() !== '' ? '状态：已自定义' : '状态：使用默认值'
+
+      return h('div', { style: C.page }, [
+        h('div', { key: 'header', style: C.header }, [
+          h('div', { key: 'brand', style: C.brandRow }, [
+            h('div', { key: 'ic', style: C.brandIcon }, h(Icon, { name: 'cpu', size: 17 })),
+            h('div', { key: 'tt', style: { flex: 1, minWidth: 0 } }, [
+              h('div', { key: 'a', style: { display: 'flex', alignItems: 'center', gap: 6 } }, [
+                h('span', { key: 'n', style: C.brandTitle }, TITLE),
+                h('span', { key: 'b', style: { ...C.badgeTone('success'), fontSize: 9 } }, 'DSH 插件'),
+              ]),
+              h('div', { key: 'd', style: { ...C.muted, fontSize: 9.5 } }, '光绘分层与工艺色卡工作台'),
+            ]),
+            h('button', { key: 'r', type: 'button', style: C.iconBtn, title: '刷新', onClick: () => { void refreshHealth(); void refreshPalettes(); void refreshJobs() } }, h(Icon, { name: 'refresh', size: 12 })),
+          ]),
+          h(TopTask, {
+            key: 'task', job: activeJob, counts: true,
+            onCancel: () => activeJob && cancelJob(activeJob.id),
+            onGoto: () => setPane('runs'),
+          }),
+          alert ? h(Banner, { key: 'banner', alert, onClose: () => setAlert(null) }) : null,
+        ]),
+        h('div', { key: 'tabs', style: C.tabs }, NAV.map((item) => {
+          const badge = item.id === 'runs'
+            ? (jobs.some((j) => j.status === 'running') ? '运行中' : String(jobs.length))
+            : item.id === 'palettes' ? String(palettes?.palettes.length ?? 0)
+            : item.id === 'gallery' ? '' : ''
+          return h('button', {
+            key: item.id, type: 'button',
+            style: { ...C.tab, ...(pane === item.id ? C.tabActive : {}) },
+            onClick: () => setPane(item.id),
+          }, [
+            h(Icon, { key: 'i', name: item.icon, size: 12 }),
+            h('span', { key: 'l' }, item.label),
+            badge ? h('span', {
+              key: 'b',
+              style: {
+                fontSize: 8.5, padding: '0 4px', borderRadius: 999, fontFamily: 'monospace',
+                background: badge === '运行中' ? TONE.brand : 'var(--dsw-alias-interactive-bg-hover)',
+                color: badge === '运行中' ? '#fff' : faint,
+              },
+            }, badge) : null,
+          ])
+        })),
+        pane === 'palettes' ? h(PalettePane, {
+          key: 'p', snapshot: palettes, onColorChange: changeColor, onDelete: deletePalette,
+          onCopy: copyText, copied, onAdd: addPalette, versionText, busy: paletteBusy,
+        }) : null,
+        pane === 'params' ? h(ParamsPane, {
+          key: 'g', form, setForm, palettes, prompt, promptBusy, promptState,
+          onLoadPrompt: loadPrompt,
+          onResetPrompt: () => { setForm((prev) => ({ ...prev, prompt: '' })); void loadPrompt(form.palette) },
+          onRun: run, runBusy, runError, activeJob,
+          workflows, workflowId, setWorkflowId,
+          onOpenComfy: () => window.open('http://127.0.0.1:8188', '_blank', 'noopener'),
+        }) : null,
+        pane === 'gallery' ? h(GalleryPane, {
+          key: 'ga', kind: galleryKind, setKind: setGalleryKind, gallery,
+          palettes, jobs, paletteFilter: galleryPalette, setPaletteFilter: setGalleryPalette, loading: galleryLoading,
+          onOpen: (payload) => setLightbox(payload),
+        }) : null,
+        pane === 'runs' ? h(RunsPane, {
+          key: 'r', jobs, selected: selectedJob, logTail, onSelect: (id) => {
+            const job = jobs.find((j) => j.id === id) ?? null
+            setSelectedJob(job)
+          },
+          onCancel: cancelJob, onRefresh: refreshJobs,
+        }) : null,
+        h('div', { key: 'foot', style: C.footer }, [
+          h('span', { key: 'comfy', style: { display: 'inline-flex', alignItems: 'center', gap: 4 } }, [
+            h('span', { key: 'd', style: C.dot(comfy?.online ? 'success' : 'error') }),
+            `ComfyUI ${comfy?.online ? '在线' : '离线'}`,
+          ]),
+          h('span', { key: 'py', style: { display: 'inline-flex', alignItems: 'center', gap: 4 } }, [
+            h('span', { key: 'd', style: C.dot(health?.error ? 'error' : 'success') }),
+            'Python',
+          ]),
+          h('span', { key: 'cfg', style: { ...C.mono, flex: 1, textAlign: 'right' } }, health?.config?.inputDir ?? ''),
+        ]),
+        lightbox ? h('div', {
+          key: 'lb', style: C.lightbox,
+          onClick: () => setLightbox(null),
+        }, [
+          h('img', {
+            key: 'img', src: fileUrl(lightbox.files[lightbox.index]?.path ?? lightbox.files[0].path),
+            style: C.lightboxImg, alt: lightbox.title,
+          }),
+          h('div', { key: 'cap', style: { display: 'flex', alignItems: 'center', gap: 8 } }, [
+            h('span', { key: 't', style: { color: '#fff', fontSize: 12, fontFamily: 'monospace' } }, lightbox.title),
+            h('span', { key: 'i', style: { color: 'rgba(255,255,255,.7)', fontSize: 11 } }, `${lightbox.index + 1}/${lightbox.files.length}`),
+            ...lightbox.files.map((file, idx) => h('button', {
+              key: file.path, type: 'button',
+              style: { border: '1px solid rgba(255,255,255,.35)', background: 'transparent', color: '#fff', borderRadius: 5, padding: '2px 6px', fontSize: 10, cursor: 'pointer', opacity: idx === lightbox.index ? 1 : 0.55 },
+              onClick: (e) => { e.stopPropagation(); setLightbox({ ...lightbox, index: idx }) },
+            }, file.name.replace(/^\d+_/, '').replace(/\.png$/, ''))),
+          ]),
+        ]) : null,
+      ])
+    }
+
+    return {
+      // 只强依赖 slots；右侧栏服务就绪后再注册
+      inject: ['slots'],
+      apply(ctx) {
+        try {
+          void fetch(new URL('pcb/probe', document.baseURI).toString()).catch(() => {})
+        } catch { /* 自检失败不影响功能 */ }
+        ctx.inject(['sidebarRight', 'sidebarRightTabs'], (scope) => {
+          scope.effect(() => scope.sidebarRightTabs.register({
+            id: ID,
+            kind: KIND,
+            priority: 'extension',
+            title: () => TITLE,
+            guide: [{
+              id: 'pcb-paint',
+              order: 10,
+              title: () => TITLE,
+              description: () => '色号库 · 批量转绘 · 作品图库',
+            }],
+          }), 'pcb-paint: tab type')
+
+          scope.effect(() => scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
+            name: 'sidebar.right.pane.tab',
+            key: ID,
+            inject: () => ({}),
+          }, Panel)), 'pcb-paint: tab body')
+        })
+      },
+    }
+  },
+})

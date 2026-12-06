@@ -1,0 +1,20 @@
+# dsh-pcb-paint —— bundle 自己的补丁层
+#
+# 只把插件 host 行插进来；安装走 plugin_manager 的 install_bundle。
+# 这里的路径是本机（RE02VCLIFE）的绝对路径；换机器时改这一段即可，
+# 升级插件不会覆盖这一层。
+
+- insert:
+    - id: pcb-paint
+      name: 'dsh-pcb-paint'
+      config:
+        pythonExe: 'D:\vscode\PCBpaint\.venv\Scripts\python.exe'
+        projectDir: 'D:\vscode\PCBpaint'
+        inputDir: 'D:\Pictures\二'
+        outputDir: 'D:\Pictures\二\_PCB成品'
+        comfyUrl: 'http://127.0.0.1:8188'
+        allowRoots:
+          - 'D:\Pictures\二'
+          - 'D:\vscode\PCBpaint'
+        stateDir: 'D:\Pictures\二\_PCB成品\.pcb_paint'
+        maxConcurrentJobs: 1

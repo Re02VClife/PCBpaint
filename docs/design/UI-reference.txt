@@ -1,0 +1,2975 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  Palette,
+  Sliders,
+  Images,
+  History,
+  Play,
+  Square,
+  Plus,
+  Trash2,
+  RotateCcw,
+  ExternalLink,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  Loader2,
+  Info,
+  Sun,
+  Moon,
+  Dices,
+  FolderOpen,
+  FileImage,
+  X,
+  Copy,
+  Check,
+  ShieldAlert,
+  RefreshCw,
+  Bug,
+  Layers,
+  Cpu,
+  Terminal,
+  ChevronRight,
+  Sparkles,
+  Eye
+} from 'lucide-react';
+
+// ============================================================================
+// 初始预设数据与常量定义
+// ============================================================================
+
+const STORAGE_KEYS = {
+  PALETTES: 'dsh_pcb_workshop_palettes_v1',
+  VERSION: 'dsh_pcb_workshop_palette_ver_v1',
+  TASKS: 'dsh_pcb_workshop_tasks_v1',
+  GALLERY: 'dsh_pcb_workshop_gallery_v1',
+  THEME: 'dsh_pcb_workshop_theme_v1',
+  ACTIVE_TASK_ID: 'dsh_pcb_workshop_active_task_v1'
+};
+
+const COLOR_LAYER_META = [
+  { key: 'substrate', label: '基材', desc: 'FR-4 环氧玻璃纤维基板底色' },
+  { key: 'bareCopper', label: '裸铜', desc: '沉金/喷锡露铜焊盘与金属区域' },
+  { key: 'copperMask', label: '铺铜阻焊', desc: '大面积覆铜区域覆盖阻焊油墨后的呈色' },
+  { key: 'solderMask', label: '阻焊', desc: '无铜基材区域覆盖阻焊油墨后的呈色' },
+  { key: 'silkscreen', label: '丝印', desc: '阻焊层表面字符与矢量图形油墨' }
+];
+
+const INITIAL_PALETTES = [
+  {
+    id: 'preset-blue',
+    name: '经典哑光蓝',
+    type: 'sampled',
+    defaultPrompt: 'pcb circuit board art, deep cobalt blue solder mask, gold ENIG bare copper pads, crisp white silkscreen lineart, high precision electronic trace aesthetic, flat top-down orthographic view',
+    colors: {
+      substrate: '#C9B98B',
+      bareCopper: '#E3B962',
+      copperMask: '#164B8A',
+      solderMask: '#0B2D5B',
+      silkscreen: '#F4F7FA'
+    }
+  },
+  {
+    id: 'preset-red',
+    name: '中国朱砂红',
+    type: 'sampled',
+    defaultPrompt: 'pcb circuit board art, crimson red glossy solder mask, bright immersion gold copper traces, sharp white silkscreen illustration, intricate micro-via patterns, studio macro lighting',
+    colors: {
+      substrate: '#C8B88A',
+      bareCopper: '#E6BD68',
+      copperMask: '#B8292F',
+      solderMask: '#7D161B',
+      silkscreen: '#FFFFFF'
+    }
+  },
+  {
+    id: 'preset-white',
+    name: '陶瓷极光白',
+    type: 'sampled',
+    defaultPrompt: 'pcb circuit board art, pure ceramic white solder mask, warm gold copper foil pads, high-contrast charcoal black silkscreen ink, minimalist hardware badge style, clean vector traces',
+    colors: {
+      substrate: '#D8CEB2',
+      bareCopper: '#DFB45B',
+      copperMask: '#E5E9EE',
+      solderMask: '#F7F9FB',
+      silkscreen: '#1E242B'
+    }
+  },
+  {
+    id: 'preset-black',
+    name: '曜石哑光黑',
+    type: 'sampled',
+    defaultPrompt: 'pcb circuit board art, matte obsidian black solder mask, champagne gold ENIG exposed copper, stark white precision silkscreen graphics, stealth hardware aesthetic, top-down flat',
+    colors: {
+      substrate: '#8C8472',
+      bareCopper: '#E5BE6B',
+      copperMask: '#2A2E33',
+      solderMask: '#141619',
+      silkscreen: '#F1F5F9'
+    }
+  },
+  {
+    id: 'preset-purple',
+    name: '暗夜罗兰紫',
+    type: 'sampled',
+    defaultPrompt: 'pcb circuit board art, royal violet purple solder mask, gleaming gold copper polygons, clean white silkscreen line art, cyberpunk hardware PCB badge, ultra detailed traces',
+    colors: {
+      substrate: '#B8A88A',
+      bareCopper: '#E2B75E',
+      copperMask: '#5D3587',
+      solderMask: '#391D59',
+      silkscreen: '#FAF5FF'
+    }
+  }
+];
+
+const WORKFLOWS = [
+  {
+    id: 'wf-sdxl-v3',
+    name: 'PCB_Art_Workflow_v3_SDXL.json',
+    description: '标准四层光绘分离工作流（支持自动提取铜箔/阻焊开窗/丝印矢量层）',
+    valid: true,
+    errorReason: '',
+    nodes: [
+      { id: '#01', type: 'LoadImage', title: '原始线稿/参考图加载', params: 'image="input.png", channel="RGB"' },
+      { id: '#04', type: 'CheckpointLoaderSimple', title: 'PCB 工业材质主模型', params: 'ckpt_name="pcbCraft_SDXL_v3.safetensors"' },
+      { id: '#07', type: 'ControlNetApplyAdvanced', title: '电路走线拓扑引导', params: 'strength=0.82, start_percent=0.0, end_percent=0.85' },
+      { id: '#12', type: 'KSampler', title: '高精光绘采样器', params: 'steps=28, cfg=6.5, sampler="dpmpp_2m_sde", denoise=0.75' },
+      { id: '#18', type: 'PCBColorQuantizer', title: '五色工艺色卡映射节点', params: 'layers=5, dither="none", palette_bind=True' },
+      { id: '#21', type: 'PCBLayerSplitter', title: '四件套光绘分层输出', params: 'outputs=["merged","silkscreen","copper","exposed"]' }
+    ]
+  },
+  {
+    id: 'wf-fast-dual',
+    name: 'PCB_DualLayer_Fast.json',
+    description: '快速单双面板生成管线（LCM 8步加速，适合批量打样预览）',
+    valid: true,
+    errorReason: '',
+    nodes: [
+      { id: '#01', type: 'LoadImage', title: '输入图像节点', params: 'image="batch_item.png"' },
+      { id: '#03', type: 'CheckpointLoaderSimple', title: 'LCM 急速底模', params: 'ckpt_name="pcbFast_LCM_v1.safetensors"' },
+      { id: '#09', type: 'KSampler', title: 'LCM 快速采样器', params: 'steps=8, cfg=1.8, sampler="lcm", denoise=0.68' },
+      { id: '#15', type: 'PCBLayerSplitter', title: '四件套光绘分层输出', params: 'outputs=["merged","silkscreen","copper","exposed"]' }
+    ]
+  },
+  {
+    id: 'wf-broken-exp',
+    name: 'PCB_Experimental_Broken.json',
+    description: '实验性激光雕刻微孔工作流（测试节点校验异常状态）',
+    valid: false,
+    errorReason: '节点 #14 [KSampler] 缺少必需输入连线 `latent_image`，且节点 #19 [PCBLayerSplitter] 未绑定 `palette_id` 映射字段。',
+    nodes: [
+      { id: '#01', type: 'LoadImage', title: '原始图像输入', params: 'image="input.png"', status: 'ok' },
+      { id: '#05', type: 'CheckpointLoaderSimple', title: '实验底模加载器', params: 'ckpt_name="pcbExp_alpha.safetensors"', status: 'ok' },
+      { id: '#14', type: 'KSampler', title: '采样器（未连接潜空间）', params: 'latent_image=NULL, steps=30, cfg=7.0', status: 'error' },
+      { id: '#19', type: 'PCBLayerSplitter', title: '四层输出节点（映射缺失）', params: 'palette_id=UNDEFINED', status: 'error' }
+    ]
+  }
+];
+
+const INITIAL_GALLERY_ITEMS = [
+  {
+    id: 'gal-101',
+    title: 'cyber_chip_badge_01',
+    paletteId: 'preset-blue',
+    paletteName: '经典哑光蓝',
+    resolution: '1024 × 1024',
+    createdAt: '2026-12-07 03:45',
+    seed: 84729104,
+    patternSeed: 1
+  },
+  {
+    id: 'gal-102',
+    title: 'mecha_crest_v2_02',
+    paletteId: 'preset-red',
+    paletteName: '中国朱砂红',
+    resolution: '1024 × 1024',
+    createdAt: '2026-12-07 03:48',
+    seed: 19283746,
+    patternSeed: 2
+  },
+  {
+    id: 'gal-103',
+    title: 'minimal_oscillator_03',
+    paletteId: 'preset-black',
+    paletteName: '曜石哑光黑',
+    resolution: '1024 × 1024',
+    createdAt: '2026-12-07 04:02',
+    seed: 55667788,
+    patternSeed: 3
+  }
+];
+
+const INITIAL_TASKS = [
+  {
+    id: 'TASK-20261207-02',
+    mode: 'batch',
+    paletteId: 'preset-blue',
+    paletteName: '经典哑光蓝',
+    workflowName: 'PCB_Art_Workflow_v3_SDXL.json',
+    outputDir: '/workspace/dsh_outputs/pcb_workshop/batch_20261207_02',
+    status: 'completed', // running | completed | failed | cancelled | interrupted
+    total: 3,
+    completed: 3,
+    failed: 0,
+    createdAt: '2026-12-07 03:44:12',
+    items: [
+      { index: 1, fileName: 'pcb_art_001.png', status: 'success', duration: '4.2s', error: '' },
+      { index: 2, fileName: 'pcb_art_002.png', status: 'success', duration: '3.9s', error: '' },
+      { index: 3, fileName: 'pcb_art_003.png', status: 'success', duration: '4.1s', error: '' }
+    ],
+    logs: [
+      '[03:44:12] [INFO] 任务 #TASK-20261207-02 已初始化，模式：批量生成（共 3 张）',
+      '[03:44:12] [INFO] 绑定色系：经典哑光蓝 (preset-blue)，工作流：PCB_Art_Workflow_v3_SDXL.json',
+      '[03:44:16] [INFO] [1/3] pcb_art_001.png 渲染与四层光绘分离完成 (4.2s)',
+      '[03:44:20] [INFO] [2/3] pcb_art_002.png 渲染与四层光绘分离完成 (3.9s)',
+      '[03:44:24] [INFO] [3/3] pcb_art_003.png 渲染与四层光绘分离完成 (4.1s)',
+      '[03:44:25] [INFO] 任务全部完成，成品已归档至输出目录与作品图库。'
+    ]
+  },
+  {
+    id: 'TASK-20261207-01',
+    mode: 'batch',
+    paletteId: 'preset-red',
+    paletteName: '中国朱砂红',
+    workflowName: 'PCB_Art_Workflow_v3_SDXL.json',
+    outputDir: '/workspace/dsh_outputs/pcb_workshop/batch_20261207_01',
+    status: 'failed',
+    total: 4,
+    completed: 2,
+    failed: 2,
+    createdAt: '2026-12-07 02:18:05',
+    items: [
+      { index: 1, fileName: 'badge_001.png', status: 'success', duration: '4.5s', error: '' },
+      { index: 2, fileName: 'badge_002.png', status: 'success', duration: '4.3s', error: '' },
+      { index: 3, fileName: 'badge_003.png', status: 'failed', duration: '1.8s', error: 'ComfyUI 节点 #18 报错：输入图像分辨率超出显存阈值 (4096x4096)' },
+      { index: 4, fileName: 'badge_004.png', status: 'failed', duration: '0.4s', error: '前置依赖中断：源目录文件读取权限受限 (EACCES)' }
+    ],
+    logs: [
+      '[02:18:05] [INFO] 任务 #TASK-20261207-01 启动，目标数量：4',
+      '[02:18:10] [INFO] [1/4] badge_001.png 处理成功 (4.5s)',
+      '[02:18:14] [INFO] [2/4] badge_002.png 处理成功 (4.3s)',
+      '[02:18:16] [ERROR] [3/4] badge_003.png 处理失败：ComfyUI 节点 #18 报错：输入图像分辨率超出显存阈值 (4096x4096)',
+      '[02:18:17] [ERROR] [4/4] badge_004.png 处理失败：前置依赖中断：源目录文件读取权限受限 (EACCES)',
+      '[02:18:17] [WARN] 任务结束，成功 2 张，失败 2 张。'
+    ]
+  }
+];
+
+// ============================================================================
+// 辅助渲染组件：PCB 拟真微缩叠层预览 & 作品图库矢量渲染器
+// ============================================================================
+
+/**
+ * 实时展示 5 个工艺色值的 PCB 叠层剖面/俯视组合预览图
+ */
+function PcbStackupSwatchPreview({ colors }) {
+  return (
+    <div className="relative w-full h-24 rounded-lg overflow-hidden border border-black/15 dark:border-white/15 shadow-inner select-none">
+      <svg viewBox="0 0 320 96" className="w-full h-full block" preserveAspectRatio="xMidYMid slice">
+        {/* 1. 最底层：基材 (FR-4) */}
+        <rect x="0" y="0" width="320" height="96" fill={colors.substrate} />
+        {/* 基材玻璃纤维斜纹质感 */}
+        <defs>
+          <pattern id="fr4-weave" width="8" height="8" patternUnits="userSpaceOnUse">
+            <path d="M 0 4 L 8 4 M 4 0 L 4 8" stroke="rgba(0,0,0,0.08)" strokeWidth="1" />
+          </pattern>
+        </defs>
+        <rect x="0" y="0" width="320" height="96" fill="url(#fr4-weave)" />
+
+        {/* 2. 阻焊层（无铜区域，从 x=48 开始向右覆盖） */}
+        <path d="M 48 0 L 320 0 L 320 96 L 48 96 Q 60 48 48 0 Z" fill={colors.solderMask} />
+
+        {/* 3. 铺铜阻焊区域（内部覆铜多边形 + 走线，从 x=105 开始） */}
+        <path
+          d="M 110 10 L 245 10 L 265 30 L 265 86 L 110 86 L 96 72 L 96 24 Z"
+          fill={colors.copperMask}
+        />
+        {/* 阻焊走线纹理 */}
+        <path
+          d="M 62 26 L 96 26 M 62 48 L 96 48 M 62 70 L 96 70"
+          stroke={colors.copperMask}
+          strokeWidth="5"
+          strokeLinecap="round"
+        />
+
+        {/* 4. 裸铜焊盘（沉金/露铜过孔与金手指） */}
+        <g fill={colors.bareCopper}>
+          {/* 左侧金手指 */}
+          <rect x="14" y="14" width="24" height="10" rx="2" />
+          <rect x="14" y="32" width="24" height="10" rx="2" />
+          <rect x="14" y="50" width="24" height="10" rx="2" />
+          <rect x="14" y="68" width="24" height="10" rx="2" />
+          {/* 露铜测试焊盘与过孔 */}
+          <circle cx="135" cy="30" r="9" />
+          <circle cx="135" cy="66" r="9" />
+          <rect x="162" y="22" width="28" height="14" rx="3" />
+          <circle cx="290" cy="28" r="7" />
+          <circle cx="290" cy="68" r="7" />
+        </g>
+        {/* 过孔中心钻孔（透出基材色） */}
+        <g fill={colors.substrate}>
+          <circle cx="135" cy="30" r="3.5" />
+          <circle cx="135" cy="66" r="3.5" />
+          <circle cx="290" cy="28" r="2.8" />
+          <circle cx="290" cy="68" r="2.8" />
+        </g>
+
+        {/* 5. 丝印层（字符、框线、极性标识） */}
+        <g stroke={colors.silkscreen} fill="none" strokeWidth="1.6">
+          <rect x="156" y="17" width="40" height="24" rx="2" strokeDasharray="3 2" />
+          <path d="M 122 48 L 245 48 L 253 56 L 253 76 L 195 76" />
+          <circle cx="215" cy="29" r="6" />
+        </g>
+        <text
+          x="160"
+          y="69"
+          fill={colors.silkscreen}
+          fontSize="11"
+          fontFamily="monospace"
+          fontWeight="bold"
+          letterSpacing="1"
+        >
+          U1·PCB-REV4
+        </text>
+      </svg>
+
+      {/* 角标标签 */}
+      <div className="absolute bottom-1.5 right-2 px-1.5 py-0.5 rounded text-[10px] font-mono bg-black/55 text-white/90 backdrop-blur-xs">
+        5层工艺实时叠层预览
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 作品图库专用高清 PCB 艺术生成器（支持原图、生成图、以及成品四件套：转换图/丝印/铜/露铜）
+ */
+function PcbArtworkPreview({ paletteColors, variant = 'merged', patternSeed = 1, className = 'w-full h-full' }) {
+  const c = paletteColors || INITIAL_PALETTES[0].colors;
+
+  // 根据不同层类型计算配色方案
+  const layerStyle = useMemo(() => {
+    switch (variant) {
+      case 'original':
+        return {
+          bg: '#F8FAFC',
+          copperPoly: '#E2E8F0',
+          trace: '#94A3B8',
+          pad: '#334155',
+          silk: '#0F172A',
+          isLineArt: true
+        };
+      case 'generated':
+        return {
+          bg: c.solderMask,
+          copperPoly: c.copperMask,
+          trace: c.bareCopper,
+          pad: c.bareCopper,
+          silk: c.silkscreen,
+          glow: true
+        };
+      case 'silkscreen': // 成品-丝印层
+        return {
+          bg: '#111317',
+          copperPoly: '#181B20',
+          trace: '#23272F',
+          pad: 'none',
+          silk: c.silkscreen,
+          onlySilk: true
+        };
+      case 'copper': // 成品-铜层（内层/全铜箔分布）
+        return {
+          bg: c.substrate,
+          copperPoly: '#D99B38',
+          trace: '#E8B354',
+          pad: '#F3C770',
+          silk: 'none',
+          onlyCopper: true
+        };
+      case 'exposed': // 成品-露铜层（阻焊开窗焊盘）
+        return {
+          bg: '#16191D',
+          copperPoly: 'none',
+          trace: 'none',
+          pad: c.bareCopper,
+          silk: 'none',
+          onlyExposed: true
+        };
+      case 'merged': // 成品-转换图（最终完整仿真效果）
+      default:
+        return {
+          bg: c.solderMask,
+          copperPoly: c.copperMask,
+          trace: c.copperMask,
+          pad: c.bareCopper,
+          silk: c.silkscreen
+        };
+    }
+  }, [c, variant]);
+
+  const rotation = ((patternSeed * 90) % 360);
+
+  return (
+    <svg
+      viewBox="0 0 240 240"
+      className={`${className} block select-none`}
+      preserveAspectRatio="xMidYMid slice"
+    >
+      {/* 底板背景 */}
+      <rect x="0" y="0" width="240" height="240" fill={layerStyle.bg} />
+
+      {/* 精细网格纹理 */}
+      {!layerStyle.isLineArt && (
+        <g stroke="rgba(255,255,255,0.04)" strokeWidth="0.5">
+          <path d="M0 40H240M0 80H240M0 120H240M0 160H240M0 200H240" />
+          <path d="M40 0V240M80 0V240M120 0V240M160 0V240M200 0V240" />
+        </g>
+      )}
+
+      <g transform={`rotate(${rotation} 120 120)`}>
+        {/* 铺铜多边形与走线 */}
+        {layerStyle.copperPoly !== 'none' && (
+          <g fill={layerStyle.copperPoly}>
+            <polygon points="36,36 105,36 120,51 120,105 51,105 36,90" />
+            <polygon points="135,135 204,135 204,189 189,204 135,204 120,189" />
+            <polygon points="145,36 204,36 204,95 175,95 145,65" />
+          </g>
+        )}
+
+        {/* 铜箔电路总线 */}
+        {layerStyle.trace !== 'none' && (
+          <g
+            stroke={layerStyle.trace}
+            strokeWidth={layerStyle.isLineArt ? '2.2' : '5'}
+            fill="none"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M 24 130 L 65 130 L 90 155 L 90 212" />
+            <path d="M 24 146 L 56 146 L 74 164 L 74 212" />
+            <path d="M 24 162 L 47 162 L 58 173 L 58 212" />
+            <path d="M 120 20 L 120 38 L 138 56 L 216 56" />
+            <path d="M 105 120 L 145 120 L 168 97 L 216 97" />
+          </g>
+        )}
+
+        {/* 裸铜/沉金焊盘与过孔 */}
+        {layerStyle.pad !== 'none' && (
+          <g fill={layerStyle.pad}>
+            {/* 四角定位安装孔 */}
+            <circle cx="22" cy="22" r="9" />
+            <circle cx="218" cy="22" r="9" />
+            <circle cx="22" cy="218" r="9" />
+            <circle cx="218" cy="218" r="9" />
+
+            {/* 核心 QFP 芯片引脚焊盘 */}
+            {[0, 1, 2, 3, 4].map((i) => (
+              <React.Fragment key={i}>
+                <rect x={92 + i * 12} y="76" width="6" height="12" rx="1" />
+                <rect x={92 + i * 12} y="152" width="6" height="12" rx="1" />
+                <rect x="76" y={92 + i * 12} width="12" height="6" rx="1" />
+                <rect x="152" y={92 + i * 12} width="12" height="6" rx="1" />
+              </React.Fragment>
+            ))}
+
+            {/* 散列过孔 */}
+            <circle cx="52" cy="52" r="5" />
+            <circle cx="188" cy="188" r="5" />
+            <circle cx="184" cy="56" r="5" />
+            <circle cx="58" cy="212" r="4.5" />
+            <circle cx="74" cy="212" r="4.5" />
+            <circle cx="90" cy="212" r="4.5" />
+          </g>
+        )}
+
+        {/* 钻孔镂空 */}
+        {layerStyle.pad !== 'none' && (
+          <g fill={layerStyle.bg}>
+            <circle cx="22" cy="22" r="4" />
+            <circle cx="218" cy="22" r="4" />
+            <circle cx="22" cy="218" r="4" />
+            <circle cx="218" cy="218" r="4" />
+            <circle cx="52" cy="52" r="2" />
+            <circle cx="188" cy="188" r="2" />
+            <circle cx="184" cy="56" r="2" />
+          </g>
+        )}
+
+        {/* 丝印艺术几何图案与文字 */}
+        {layerStyle.silk !== 'none' && (
+          <g stroke={layerStyle.silk} fill="none" strokeWidth="1.8">
+            <rect x="92" y="92" width="56" height="56" rx="4" />
+            <circle cx="120" cy="120" r="18" />
+            <path d="M 108 120 L 132 120 M 120 108 L 120 132" strokeWidth="1.5" />
+            <rect x="34" y="176" width="16" height="28" rx="1.5" strokeDasharray="3 2" />
+            <path d="M 142 156 L 194 156 L 194 176" />
+          </g>
+        )}
+        {layerStyle.silk !== 'none' && (
+          <g fill={layerStyle.silk} fontFamily="monospace" fontSize="9" fontWeight="bold">
+            <text x="95" y="143">IC-0{patternSeed}</text>
+            <text x="145" y="172">DSH·EDA</text>
+          </g>
+        )}
+      </g>
+    </svg>
+  );
+}
+
+// ============================================================================
+// 主应用组件：PCB 工坊 (DSH 内置插件)
+// ============================================================================
+
+export default function App() {
+  // ---------------- 主题状态（模拟跟随 DSH 明暗主题） ----------------
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.THEME) || 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.THEME, theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  // ---------------- 导航标签页状态 ----------------
+  const [activeTab, setActiveTab] = useState('palettes'); // palettes | params | gallery | history
+
+  // ---------------- 全局反馈与异常模拟状态（满足六、反馈与提示） ----------------
+  const [bannerAlert, setBannerAlert] = useState(null); // { type: 'success'|'error'|'warning'|'info', title: string, detail: string }
+  const [isLoadingOverlay, setIsLoadingOverlay] = useState(false);
+  const [simulatePermissionDenied, setSimulatePermissionDenied] = useState(false);
+  const [simulateSaveConflict, setSimulateSaveConflict] = useState(false);
+  const [showDebugMenu, setShowDebugMenu] = useState(false);
+
+  const showFeedback = (type, title, detail = '', autoDismissMs = 4500) => {
+    setBannerAlert({ id: Date.now(), type, title, detail });
+    if (autoDismissMs > 0 && type === 'success') {
+      setTimeout(() => {
+        setBannerAlert((prev) => (prev && prev.title === title ? null : prev));
+      }, autoDismissMs);
+    }
+  };
+
+  // ---------------- 一、色号库状态 ----------------
+  const [palettes, setPalettes] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.PALETTES);
+      return saved ? JSON.parse(saved) : INITIAL_PALETTES;
+    } catch {
+      return INITIAL_PALETTES;
+    }
+  });
+
+  const [paletteVersion, setPaletteVersion] = useState(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.VERSION) || 'v2.4.1-sampled';
+    } catch {
+      return 'v2.4.1-sampled';
+    }
+  });
+
+  const [lastSavedNotice, setLastSavedNotice] = useState('');
+  const [showNewPaletteModal, setShowNewPaletteModal] = useState(false);
+  const [newPaletteName, setNewPaletteName] = useState('');
+  const [newPaletteBaseId, setNewPaletteBaseId] = useState('preset-blue');
+
+  const persistPalettes = (nextPalettes, actionDesc = '已自动保存色号库变更') => {
+    if (simulatePermissionDenied) {
+      showFeedback(
+        'error',
+        '权限不足：无法写入色号库配置',
+        '当前 DSH 插件会话缺少 `pcb_workshop.palette.write` 写入权限，修改未落盘。',
+        0
+      );
+      return false;
+    }
+    if (simulateSaveConflict) {
+      showFeedback(
+        'error',
+        '保存冲突（HTTP 409）：远端色号库版本已变更',
+        '检测到本地版本与 DSH 工作区版本不一致，请先刷新或解决冲突后再修改。',
+        0
+      );
+      return false;
+    }
+
+    try {
+      // 自动递增修订版本号
+      const parts = paletteVersion.replace(/^v/, '').split('-')[0].split('.');
+      const patch = (parseInt(parts[2] || '1', 10) + 1);
+      const nextVer = `v${parts[0] || 2}.${parts[1] || 4}.${patch}-live`;
+
+      setPalettes(nextPalettes);
+      setPaletteVersion(nextVer);
+      localStorage.setItem(STORAGE_KEYS.PALETTES, JSON.stringify(nextPalettes));
+      localStorage.setItem(STORAGE_KEYS.VERSION, nextVer);
+
+      const nowStr = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+      setLastSavedNotice(`${actionDesc} · ${nowStr}`);
+      return true;
+    } catch (err) {
+      showFeedback('error', '本地存储写入失败', err.message, 0);
+      return false;
+    }
+  };
+
+  // 即时修改色卡中的某个颜色（无需确认）
+  const handleColorChange = (paletteId, colorKey, newHex) => {
+    const normalized = newHex.startsWith('#') ? newHex.toUpperCase() : `#${newHex.toUpperCase()}`;
+    const next = palettes.map((p) =>
+      p.id === paletteId
+        ? { ...p, colors: { ...p.colors, [colorKey]: normalized } }
+        : p
+    );
+    persistPalettes(next, `已自动保存颜色 (${normalized})`);
+  };
+
+  // 新增自拟色系
+  const handleCreateCustomPalette = (e) => {
+    e.preventDefault();
+    const trimmed = newPaletteName.trim();
+    if (!trimmed) {
+      showFeedback('warning', '请输入自拟色系名称', '色系名称不能为空。');
+      return;
+    }
+    const base = palettes.find((p) => p.id === newPaletteBaseId) || palettes[0];
+    const newItem = {
+      id: `custom-${Date.now()}`,
+      name: trimmed,
+      type: 'custom',
+      defaultPrompt: base.defaultPrompt,
+      colors: { ...base.colors }
+    };
+    if (persistPalettes([...palettes, newItem], `已新增自拟色系「${trimmed}」`)) {
+      setNewPaletteName('');
+      setShowNewPaletteModal(false);
+      showFeedback('success', `自拟色系「${trimmed}」已创建并自动保存`, '可在色卡列表中直接微调 5 项工艺色值。');
+    }
+  };
+
+  // 删除自拟色系
+  const handleDeletePalette = (palette) => {
+    if (palette.type === 'sampled') {
+      showFeedback('warning', '实物取样色卡受保护', '系统内置的 5 套实物取样基准色卡不可删除，您可以基于它新增自拟色系。');
+      return;
+    }
+    const next = palettes.filter((p) => p.id !== palette.id);
+    if (persistPalettes(next, `已删除自拟色系「${palette.name}」`)) {
+      if (batchParams.paletteId === palette.id) {
+        setBatchParams((prev) => ({ ...prev, paletteId: next[0]?.id || 'preset-blue' }));
+      }
+      if (singleParams.paletteId === palette.id) {
+        setSingleParams((prev) => ({ ...prev, paletteId: next[0]?.id || 'preset-blue' }));
+      }
+      showFeedback('success', `已删除自拟色系「${palette.name}」`);
+    }
+  };
+
+  // ---------------- 二、生成参数状态 ----------------
+  const [runMode, setRunMode] = useState('batch'); // 'batch' | 'single'
+  const [batchParams, setBatchParams] = useState({
+    sourceDir: '/workspace/dsh_inputs/pcb_lineart_batch04',
+    startIndex: 1,
+    count: 5,
+    paletteId: 'preset-blue',
+    reuseDraft: true,
+    seed: 20261207
+  });
+  const [singleParams, setSingleParams] = useState({
+    imagePath: '/workspace/dsh_inputs/hero_emblem_raw.png',
+    paletteId: 'preset-red'
+  });
+
+  const activeSelectedPaletteId = runMode === 'batch' ? batchParams.paletteId : singleParams.paletteId;
+  const activeSelectedPalette = useMemo(
+    () => palettes.find((p) => p.id === activeSelectedPaletteId) || palettes[0],
+    [palettes, activeSelectedPaletteId]
+  );
+
+  // 提示词状态（支持独立编辑，留空时自动回退默认提示词）
+  const [customPromptsByPalette, setCustomPromptsByPalette] = useState({});
+  const currentPromptValue =
+    customPromptsByPalette[activeSelectedPalette.id] !== undefined
+      ? customPromptsByPalette[activeSelectedPalette.id]
+      : activeSelectedPalette.defaultPrompt;
+
+  const isPromptModified =
+    customPromptsByPalette[activeSelectedPalette.id] !== undefined &&
+    customPromptsByPalette[activeSelectedPalette.id].trim() !== '' &&
+    customPromptsByPalette[activeSelectedPalette.id] !== activeSelectedPalette.defaultPrompt;
+
+  const handlePromptChange = (val) => {
+    setCustomPromptsByPalette((prev) => ({
+      ...prev,
+      [activeSelectedPalette.id]: val
+    }));
+  };
+
+  const handleResetPrompt = () => {
+    setCustomPromptsByPalette((prev) => {
+      const copy = { ...prev };
+      delete copy[activeSelectedPalette.id];
+      return copy;
+    });
+    showFeedback('info', '已恢复默认提示词', `已还原「${activeSelectedPalette.name}」的工艺基准提示词。`);
+  };
+
+  // ComfyUI 工作流选择
+  const [selectedWorkflowId, setSelectedWorkflowId] = useState(WORKFLOWS[0].id);
+  const selectedWorkflow = useMemo(
+    () => WORKFLOWS.find((w) => w.id === selectedWorkflowId) || WORKFLOWS[0],
+    [selectedWorkflowId]
+  );
+
+  // ---------------- 三、作品图库状态 ----------------
+  const [galleryItems, setGalleryItems] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.GALLERY);
+      return saved ? JSON.parse(saved) : INITIAL_GALLERY_ITEMS;
+    } catch {
+      return INITIAL_GALLERY_ITEMS;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.GALLERY, JSON.stringify(galleryItems));
+    } catch {
+      // ignore
+    }
+  }, [galleryItems]);
+
+  const [galleryCategory, setGalleryCategory] = useState('finished'); // 'original' | 'generated' | 'finished'
+  const [galleryPaletteFilter, setGalleryPaletteFilter] = useState('all');
+  const [lightboxData, setLightboxData] = useState(null); // { item, initialVariant }
+
+  const filteredGalleryItems = useMemo(() => {
+    if (galleryPaletteFilter === 'all') return galleryItems;
+    return galleryItems.filter((item) => item.paletteId === galleryPaletteFilter);
+  }, [galleryItems, galleryPaletteFilter]);
+
+  // ---------------- 四 & 五、运行记录与全局任务状态 ----------------
+  const [tasks, setTasks] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.TASKS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        // 若页面刷新前有任务处于 running，恢复后继续运行或标记状态
+        return parsed;
+      }
+      return INITIAL_TASKS;
+    } catch {
+      return INITIAL_TASKS;
+    }
+  });
+
+  const [selectedTaskId, setSelectedTaskId] = useState(() => {
+    try {
+      const savedActive = localStorage.getItem(STORAGE_KEYS.ACTIVE_TASK_ID);
+      if (savedActive) return savedActive;
+      const savedTasks = localStorage.getItem(STORAGE_KEYS.TASKS);
+      if (savedTasks) {
+        const parsed = JSON.parse(savedTasks);
+        if (parsed.length > 0) return parsed[0].id;
+      }
+      return INITIAL_TASKS[0].id;
+    } catch {
+      return INITIAL_TASKS[0].id;
+    }
+  });
+
+  // 持久化任务列表与选中任务
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.TASKS, JSON.stringify(tasks));
+    } catch {
+      // ignore
+    }
+  }, [tasks]);
+
+  useEffect(() => {
+    try {
+      if (selectedTaskId) localStorage.setItem(STORAGE_KEYS.ACTIVE_TASK_ID, selectedTaskId);
+    } catch {
+      // ignore
+    }
+  }, [selectedTaskId]);
+
+  // 当前正在运行中的任务（全局常驻状态栏监控对象）
+  const runningTask = useMemo(() => tasks.find((t) => t.status === 'running'), [tasks]);
+  // 全局常驻状态栏展示任务：优先展示运行中任务，否则展示最近一次任务
+  const statusBannerTask = runningTask || tasks[0] || null;
+
+  const selectedTask = useMemo(
+    () => tasks.find((t) => t.id === selectedTaskId) || tasks[0] || null,
+    [tasks, selectedTaskId]
+  );
+
+  // 刷新恢复提示：如果挂载时检测到有 runningTask，说明是从刷新中恢复
+  const didMountCheckRef = useRef(false);
+  useEffect(() => {
+    if (!didMountCheckRef.current) {
+      didMountCheckRef.current = true;
+      const active = tasks.find((t) => t.status === 'running');
+      if (active) {
+        showFeedback(
+          'info',
+          `已从本地会话恢复未完成任务 ${active.id}`,
+          `当前进度 ${active.completed + active.failed} / ${active.total}，正在自动续跑剩余队列...`
+        );
+      }
+    }
+  }, []);
+
+  // 模拟后台任务引擎定时器：当有 runningTask 时逐张推进
+  useEffect(() => {
+    if (!runningTask) return;
+
+    const timer = setInterval(() => {
+      setTasks((prevTasks) => {
+        const targetIdx = prevTasks.findIndex((t) => t.id === runningTask.id && t.status === 'running');
+        if (targetIdx === -1) return prevTasks;
+
+        const currentTask = prevTasks[targetIdx];
+        const nextItemIdx = currentTask.items.findIndex(
+          (it) => it.status === 'processing' || it.status === 'pending'
+        );
+
+        // 如果所有条目都已处理完毕
+        if (nextItemIdx === -1) {
+          const finalStatus =
+            currentTask.failed > 0 && currentTask.completed === 0
+              ? 'failed'
+              : currentTask.failed > 0
+              ? 'failed'
+              : 'completed';
+          const updatedTask = {
+            ...currentTask,
+            status: finalStatus,
+            logs: [
+              ...currentTask.logs,
+              `[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] [INFO] 队列处理结束，状态：${
+                finalStatus === 'completed' ? '全部已完成' : '部分/全部失败'
+              }。`
+            ]
+          };
+          const copy = [...prevTasks];
+          copy[targetIdx] = updatedTask;
+          return copy;
+        }
+
+        const targetItem = currentTask.items[nextItemIdx];
+        const nowTime = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+
+        // 第一步：如果是 pending，先置为 processing
+        if (targetItem.status === 'pending') {
+          const updatedItems = currentTask.items.map((it, idx) =>
+            idx === nextItemIdx ? { ...it, status: 'processing' } : it
+          );
+          const copy = [...prevTasks];
+          copy[targetIdx] = {
+            ...currentTask,
+            items: updatedItems,
+            logs: [
+              ...currentTask.logs,
+              `[${nowTime}] [INFO] 开始处理 (${nextItemIdx + 1}/${currentTask.total}): ${targetItem.fileName} ...`
+            ]
+          };
+          return copy;
+        }
+
+        // 第二步：如果是 processing，完成该张渲染（并模拟极小概率或特定名称报错）
+        const isSimulatedError = targetItem.fileName.toLowerCase().includes('error');
+        const durationSec = (2.6 + Math.random() * 1.8).toFixed(1) + 's';
+
+        const updatedItems = currentTask.items.map((it, idx) => {
+          if (idx === nextItemIdx) {
+            return isSimulatedError
+              ? {
+                  ...it,
+                  status: 'failed',
+                  duration: durationSec,
+                  error: '光绘提取异常：矢量闭合路径自相交，阻焊开窗生成失败'
+                }
+              : {
+                  ...it,
+                  status: 'success',
+                  duration: durationSec,
+                  error: ''
+                };
+          }
+          // 顺便把下一张标记为 processing
+          if (idx === nextItemIdx + 1 && it.status === 'pending') {
+            return { ...it, status: 'processing' };
+          }
+          return it;
+        });
+
+        const newCompleted = updatedItems.filter((i) => i.status === 'success').length;
+        const newFailed = updatedItems.filter((i) => i.status === 'failed').length;
+        const isAllDone = newCompleted + newFailed >= currentTask.total;
+
+        const newLogs = [
+          ...currentTask.logs,
+          isSimulatedError
+            ? `[${nowTime}] [ERROR] [${nextItemIdx + 1}/${currentTask.total}] ${targetItem.fileName} 失败：光绘提取异常`
+            : `[${nowTime}] [INFO] [${nextItemIdx + 1}/${currentTask.total}] ${targetItem.fileName} 生成成功 (${durationSec})，已输出 4 层光绘文件`
+        ];
+
+        let finalTaskStatus = 'running';
+        if (isAllDone) {
+          finalTaskStatus = newFailed > 0 ? 'failed' : 'completed';
+          newLogs.push(
+            `[${nowTime}] [INFO] 任务 #${currentTask.id} 执行完毕（成功 ${newCompleted} / 失败 ${newFailed}）。`
+          );
+        }
+
+        // 如果成功生成，同步写入作品图库
+        if (!isSimulatedError) {
+          const newArt = {
+            id: `gal-${Date.now()}-${nextItemIdx}`,
+            title: targetItem.fileName.replace(/\.[^/.]+$/, ''),
+            paletteId: currentTask.paletteId,
+            paletteName: currentTask.paletteName,
+            resolution: '1024 × 1024',
+            createdAt: `2026-12-07 ${nowTime}`,
+            seed: Math.floor(10000000 + Math.random() * 89999999),
+            patternSeed: nextItemIdx + 1
+          };
+          setGalleryItems((prevGal) => [newArt, ...prevGal]);
+        }
+
+        const copy = [...prevTasks];
+        copy[targetIdx] = {
+          ...currentTask,
+          status: finalTaskStatus,
+          completed: newCompleted,
+          failed: newFailed,
+          items: updatedItems,
+          logs: newLogs
+        };
+        return copy;
+      });
+    }, 1350);
+
+    return () => clearInterval(timer);
+  }, [runningTask]);
+
+  // 启动运行新任务
+  const handleStartRun = () => {
+    if (simulatePermissionDenied) {
+      showFeedback(
+        'error',
+        '权限拒绝：无法提交 ComfyUI 渲染任务',
+        '当前账户缺少 `comfyui.queue.submit` 权限，请联系 DSH 管理员。',
+        0
+      );
+      return;
+    }
+    if (runningTask) {
+      showFeedback(
+        'warning',
+        `已有任务正在运行中 (${runningTask.id})`,
+        '请等待当前队列完成或点击顶部【取消任务】后再启动新任务。'
+      );
+      return;
+    }
+    if (!selectedWorkflow.valid) {
+      showFeedback(
+        'error',
+        '工作流节点映射无效，已阻止运行',
+        selectedWorkflow.errorReason,
+        0
+      );
+      return;
+    }
+
+    const effectivePrompt =
+      currentPromptValue.trim() === '' ? activeSelectedPalette.defaultPrompt : currentPromptValue.trim();
+
+    const now = new Date();
+    const timeTag = now.toTimeString().slice(0, 8).replace(/:/g, '');
+    const taskId = `TASK-20261207-${timeTag}`;
+
+    let items = [];
+    let outputDir = '';
+
+    if (runMode === 'batch') {
+      const count = Math.max(1, Math.min(20, Number(batchParams.count) || 1));
+      const start = Math.max(0, Number(batchParams.startIndex) || 1);
+      if (!batchParams.sourceDir.trim()) {
+        showFeedback('error', '参数校验失败', '批量模式下「原图目录」不能为空。');
+        return;
+      }
+      outputDir = `/workspace/dsh_outputs/pcb_workshop/batch_${timeTag}`;
+      items = Array.from({ length: count }, (_, idx) => {
+        const seq = String(start + idx).padStart(3, '0');
+        return {
+          index: idx + 1,
+          fileName: `pcb_batch_${seq}.png`,
+          status: idx === 0 ? 'processing' : 'pending',
+          duration: '-',
+          error: ''
+        };
+      });
+    } else {
+      if (!singleParams.imagePath.trim()) {
+        showFeedback('error', '参数校验失败', '单张模式下「图片路径」不能为空。');
+        return;
+      }
+      const baseName = singleParams.imagePath.split('/').pop() || 'single_art.png';
+      outputDir = `/workspace/dsh_outputs/pcb_workshop/single_${timeTag}`;
+      items = [
+        {
+          index: 1,
+          fileName: baseName,
+          status: 'processing',
+          duration: '-',
+          error: ''
+        }
+      ];
+    }
+
+    const nowStr = now.toLocaleTimeString('zh-CN', { hour12: false });
+    const newTask = {
+      id: taskId,
+      mode: runMode,
+      paletteId: activeSelectedPalette.id,
+      paletteName: activeSelectedPalette.name,
+      workflowName: selectedWorkflow.name,
+      outputDir,
+      status: 'running',
+      total: items.length,
+      completed: 0,
+      failed: 0,
+      createdAt: `2026-12-07 ${nowStr}`,
+      items,
+      logs: [
+        `[${nowStr}] [INFO] 创建任务 #${taskId}，模式：${runMode === 'batch' ? '批量生成' : '单张生成'}（共 ${items.length} 张）`,
+        `[${nowStr}] [INFO] 色系：${activeSelectedPalette.name} | 工作流：${selectedWorkflow.name}`,
+        `[${nowStr}] [INFO] 生效提示词：${effectivePrompt.slice(0, 72)}...`,
+        `[${nowStr}] [INFO] 开始处理 (1/${items.length}): ${items[0].fileName} ...`
+      ]
+    };
+
+    setTasks((prev) => [newTask, ...prev]);
+    setSelectedTaskId(taskId);
+    setActiveTab('history');
+    showFeedback('success', `任务 #${taskId} 已启动`, `正在调度 ComfyUI 执行 ${items.length} 张光绘生成任务。`);
+  };
+
+  // 取消运行中的任务
+  const handleCancelTask = (taskId) => {
+    const nowStr = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (t.id !== taskId || t.status !== 'running') return t;
+        const updatedItems = t.items.map((it) =>
+          it.status === 'processing' || it.status === 'pending'
+            ? { ...it, status: 'cancelled', error: '用户手动取消任务' }
+            : it
+        );
+        return {
+          ...t,
+          status: 'cancelled',
+          items: updatedItems,
+          logs: [...t.logs, `[${nowStr}] [WARN] 用户主动取消任务 #${taskId}，已终止后续队列。`]
+        };
+      })
+    );
+    showFeedback('warning', `任务 #${taskId} 已取消`, '已保留当前已完成的光绘输出文件。');
+  };
+
+  // 模拟任务异常中断（用于调试体验“已中断”状态）
+  const handleSimulateInterrupt = () => {
+    if (!runningTask) {
+      showFeedback('info', '当前无运行中任务', '请先在「生成参数」中启动一个任务后再测试中断状态。');
+      return;
+    }
+    const nowStr = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === runningTask.id
+          ? {
+              ...t,
+              status: 'interrupted',
+              logs: [...t.logs, `[${nowStr}] [ERROR] 与 ComfyUI 后端 WebSocket 心跳超时，任务已中断！`]
+            }
+          : t
+      )
+    );
+    showFeedback('error', `任务 #${runningTask.id} 已中断`, 'ComfyUI 后端连接意外断开，请在运行记录中查看详情。', 0);
+  };
+
+  // ---------------- 复制工具函数 ----------------
+  const [copiedKey, setCopiedKey] = useState('');
+  const handleCopyText = (text, key) => {
+    navigator.clipboard?.writeText(text);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(''), 1800);
+  };
+
+  // ---------------- ESC 关闭大图灯箱 ----------------
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setLightboxData(null);
+        setShowNewPaletteModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // ============================================================================
+  // UI 样式与主题变量计算（严格限制在插件根容器内）
+  // ============================================================================
+  const isDark = theme === 'dark';
+
+  const getStatusBadge = (status) => {
+    switch (status) {
+      case 'running':
+        return {
+          label: '运行中',
+          dot: 'bg-blue-500 animate-ping',
+          staticDot: 'bg-blue-500',
+          cls: isDark
+            ? 'bg-blue-500/15 text-blue-300 border-blue-500/40'
+            : 'bg-blue-50 text-blue-700 border-blue-300'
+        };
+      case 'completed':
+        return {
+          label: '已完成',
+          dot: 'bg-emerald-500',
+          staticDot: 'bg-emerald-500',
+          cls: isDark
+            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+            : 'bg-emerald-50 text-emerald-700 border-emerald-300'
+        };
+      case 'failed':
+        return {
+          label: '失败',
+          dot: 'bg-rose-500',
+          staticDot: 'bg-rose-500',
+          cls: isDark
+            ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+            : 'bg-rose-50 text-rose-700 border-rose-300'
+        };
+      case 'cancelled':
+        return {
+          label: '已取消',
+          dot: 'bg-amber-500',
+          staticDot: 'bg-amber-500',
+          cls: isDark
+            ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+            : 'bg-amber-50 text-amber-700 border-amber-300'
+        };
+      case 'interrupted':
+        return {
+          label: '已中断',
+          dot: 'bg-orange-500',
+          staticDot: 'bg-orange-500',
+          cls: isDark
+            ? 'bg-orange-500/15 text-orange-300 border-orange-500/40'
+            : 'bg-orange-50 text-orange-700 border-orange-300'
+        };
+      default:
+        return {
+          label: '空闲',
+          dot: 'bg-slate-400',
+          staticDot: 'bg-slate-400',
+          cls: isDark
+            ? 'bg-slate-800 text-slate-300 border-slate-700'
+            : 'bg-slate-100 text-slate-600 border-slate-300'
+        };
+    }
+  };
+
+  const sampledPalettes = palettes.filter((p) => p.type === 'sampled');
+  const customPalettes = palettes.filter((p) => p.type === 'custom');
+
+  return (
+    <div
+      id="dsh-plugin-pcb-workshop"
+      className={`min-h-screen w-full transition-colors duration-200 flex flex-col ${
+        isDark
+          ? 'dark bg-[#0B0E14] text-slate-100'
+          : 'bg-[#F3F5F8] text-slate-900'
+      }`}
+    >
+      {/* =====================================================================
+          顶部集成导航与全局常驻任务状态栏（满足五、任务状态展示 & 七、显示规范）
+      ===================================================================== */}
+      <header
+        className={`sticky top-0 z-30 border-b backdrop-blur-md ${
+          isDark
+            ? 'bg-[#111620]/95 border-slate-800'
+            : 'bg-white/95 border-slate-200 shadow-xs'
+        }`}
+      >
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6">
+          {/* 第一行：插件品牌标识 + 4大主导航 + 主题与异常测试工具 */}
+          <div className="flex flex-wrap items-center justify-between gap-3 py-3">
+            {/* 插件 Logo 与名称 */}
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center text-white shadow-sm ring-1 ring-emerald-400/30">
+                <Cpu className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h1 className="text-base font-bold tracking-tight">PCB 工坊</h1>
+                  <span
+                    className={`text-[11px] font-mono px-1.5 py-0.5 rounded border ${
+                      isDark
+                        ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    }`}
+                  >
+                    DSH 内置插件
+                  </span>
+                </div>
+                <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  光绘分层与工艺色卡生成工作台
+                </p>
+              </div>
+            </div>
+
+            {/* 主导航 Tabs */}
+            <nav
+              aria-label="PCB 工坊主导航"
+              className={`flex items-center p-1 rounded-xl border ${
+                isDark ? 'bg-[#0B0E14] border-slate-800' : 'bg-slate-100 border-slate-200'
+              }`}
+            >
+              {[
+                { id: 'palettes', label: '色号库', icon: Palette, badge: `${palettes.length}` },
+                { id: 'params', label: '生成参数', icon: Sliders, badge: !selectedWorkflow.valid ? '!' : null },
+                { id: 'gallery', label: '作品图库', icon: Images, badge: `${galleryItems.length}` },
+                { id: 'history', label: '运行记录', icon: History, badge: runningTask ? '运行中' : `${tasks.length}` }
+              ].map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-medium transition-all cursor-pointer ${
+                      active
+                        ? isDark
+                          ? 'bg-slate-800 text-emerald-400 shadow-xs ring-1 ring-slate-700'
+                          : 'bg-white text-emerald-700 shadow-xs ring-1 ring-slate-200'
+                        : isDark
+                        ? 'text-slate-400 hover:text-slate-200'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                    <span>{tab.label}</span>
+                    {tab.badge && (
+                      <span
+                        className={`ml-0.5 px-1.5 py-0.2 rounded-full text-[11px] font-mono ${
+                          tab.badge === '!'
+                            ? 'bg-rose-500 text-white'
+                            : tab.badge === '运行中'
+                            ? 'bg-blue-500 text-white animate-pulse'
+                            : isDark
+                            ? 'bg-slate-700/80 text-slate-300'
+                            : 'bg-slate-200/80 text-slate-600'
+                        }`}
+                      >
+                        {tab.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* 右侧控制区：跟随 DSH 明暗主题切换 + 边界状态模拟器 */}
+            <div className="flex items-center gap-2 relative">
+              <button
+                onClick={() => setTheme(isDark ? 'light' : 'dark')}
+                title="切换明暗主题（模拟跟随 DSH 宿主主题）"
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition cursor-pointer ${
+                  isDark
+                    ? 'bg-slate-800/80 border-slate-700 text-slate-300 hover:bg-slate-800'
+                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                {isDark ? <Moon className="w-3.5 h-3.5 text-amber-400" /> : <Sun className="w-3.5 h-3.5 text-amber-500" />}
+                <span className="hidden sm:inline">{isDark ? 'DSH 暗色主题' : 'DSH 亮色主题'}</span>
+              </button>
+
+              {/* 状态测试/边界态调试菜单按钮 */}
+              <div className="relative">
+                <button
+                  onClick={() => setShowDebugMenu((v) => !v)}
+                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition cursor-pointer ${
+                    simulatePermissionDenied || simulateSaveConflict || isLoadingOverlay
+                      ? 'bg-amber-500/20 border-amber-500/50 text-amber-400'
+                      : isDark
+                      ? 'bg-slate-800/80 border-slate-700 text-slate-400 hover:text-slate-200'
+                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Bug className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">状态测试</span>
+                </button>
+
+                {showDebugMenu && (
+                  <div
+                    className={`absolute right-0 mt-2 w-72 rounded-xl border p-3.5 shadow-xl z-50 text-xs space-y-2.5 ${
+                      isDark ? 'bg-[#151B28] border-slate-700 text-slate-200' : 'bg-white border-slate-200 text-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between pb-1.5 border-b border-slate-500/20">
+                      <span className="font-semibold">异常与边界状态验证</span>
+                      <button onClick={() => setShowDebugMenu(false)} className="opacity-60 hover:opacity-100 cursor-pointer">
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <label className="flex items-center justify-between cursor-pointer py-1">
+                      <span>模拟全局「加载中」遮罩</span>
+                      <input
+                        type="checkbox"
+                        checked={isLoadingOverlay}
+                        onChange={(e) => setIsLoadingOverlay(e.target.checked)}
+                        className="accent-emerald-500"
+                      />
+                    </label>
+
+                    <label className="flex items-center justify-between cursor-pointer py-1">
+                      <span>模拟「保存冲突 (409)」</span>
+                      <input
+                        type="checkbox"
+                        checked={simulateSaveConflict}
+                        onChange={(e) => setSimulateSaveConflict(e.target.checked)}
+                        className="accent-amber-500"
+                      />
+                    </label>
+
+                    <label className="flex items-center justify-between cursor-pointer py-1">
+                      <span>模拟「权限不足 (403)」</span>
+                      <input
+                        type="checkbox"
+                        checked={simulatePermissionDenied}
+                        onChange={(e) => setSimulatePermissionDenied(e.target.checked)}
+                        className="accent-rose-500"
+                      />
+                    </label>
+
+                    <div className="pt-1 border-t border-slate-500/20 flex flex-col gap-1.5">
+                      <button
+                        onClick={() => {
+                          handleSimulateInterrupt();
+                          setShowDebugMenu(false);
+                        }}
+                        className="w-full py-1.5 px-2.5 rounded-lg bg-orange-500/15 text-orange-400 border border-orange-500/30 hover:bg-orange-500/25 text-left font-medium cursor-pointer"
+                      >
+                        触发运行中任务「异常中断」
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* 第二行：全局常驻任务监控条（满足五、任务状态展示） */}
+          <div
+            className={`mb-2.5 px-3.5 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-3 text-xs ${
+              isDark
+                ? 'bg-[#0D121B] border-slate-800/90'
+                : 'bg-slate-50 border-slate-200/90'
+            }`}
+          >
+            {statusBannerTask ? (
+              <>
+                {/* 左侧：状态指示灯 + 任务编号 + 当前进度张数 */}
+                <div className="flex flex-wrap items-center gap-3">
+                  {(() => {
+                    const badge = getStatusBadge(statusBannerTask.status);
+                    const processedCount = statusBannerTask.completed + statusBannerTask.failed;
+                    const currentIdx = Math.min(processedCount + 1, statusBannerTask.total);
+                    return (
+                      <>
+                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border font-medium ${badge.cls}`}>
+                          <span className="relative flex h-2 w-2">
+                            {statusBannerTask.status === 'running' && (
+                              <span className={`absolute inline-flex h-full w-full rounded-full opacity-75 ${badge.dot}`} />
+                            )}
+                            <span className={`relative inline-flex rounded-full h-2 w-2 ${badge.staticDot}`} />
+                          </span>
+                          {badge.label}
+                        </span>
+
+                        <button
+                          onClick={() => {
+                            setSelectedTaskId(statusBannerTask.id);
+                            setActiveTab('history');
+                          }}
+                          className="font-mono font-semibold hover:underline text-emerald-500 cursor-pointer"
+                          title="点击查看任务详情"
+                        >
+                          #{statusBannerTask.id}
+                        </button>
+
+                        <span className={isDark ? 'text-slate-300' : 'text-slate-700'}>
+                          {statusBannerTask.status === 'running' ? (
+                            <>
+                              正在处理第 <strong className="font-mono text-blue-400">{currentIdx}</strong> /{' '}
+                              <span className="font-mono">{statusBannerTask.total}</span> 张
+                            </>
+                          ) : (
+                            <>
+                              队列进度：<span className="font-mono">{processedCount}</span> /{' '}
+                              <span className="font-mono">{statusBannerTask.total}</span> 张
+                            </>
+                          )}
+                        </span>
+                      </>
+                    );
+                  })()}
+                </div>
+
+                {/* 中间：分段进度条（已完成绿色 + 失败红色 占总数比例） */}
+                <div className="flex-1 min-w-[200px] max-w-md flex items-center gap-3">
+                  {(() => {
+                    const total = Math.max(1, statusBannerTask.total);
+                    const successPct = Math.round((statusBannerTask.completed / total) * 100);
+                    const failedPct = Math.round((statusBannerTask.failed / total) * 100);
+                    return (
+                      <>
+                        <div
+                          className={`flex-1 h-2 rounded-full overflow-hidden flex ${
+                            isDark ? 'bg-slate-800' : 'bg-slate-200'
+                          }`}
+                          title={`成功 ${successPct}% | 失败 ${failedPct}%`}
+                        >
+                          <div
+                            style={{ width: `${successPct}%` }}
+                            className="bg-emerald-500 transition-all duration-300"
+                          />
+                          <div
+                            style={{ width: `${failedPct}%` }}
+                            className="bg-rose-500 transition-all duration-300"
+                          />
+                        </div>
+                        <div className="font-mono whitespace-nowrap flex items-center gap-2 text-[11px]">
+                          <span className="text-emerald-500">成功:{statusBannerTask.completed}({successPct}%)</span>
+                          <span className="text-rose-500">失败:{statusBannerTask.failed}({failedPct}%)</span>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+
+                {/* 右侧：运行中可随时取消 */}
+                <div className="flex items-center gap-2">
+                  {statusBannerTask.status === 'running' ? (
+                    <button
+                      onClick={() => handleCancelTask(statusBannerTask.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/40 font-medium transition cursor-pointer"
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>取消任务</span>
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => setActiveTab('params')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-medium transition cursor-pointer ${
+                        isDark
+                          ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
+                          : 'bg-white hover:bg-slate-100 border-slate-300 text-slate-700'
+                      }`}
+                    >
+                      <Play className="w-3 h-3 text-emerald-500" />
+                      <span>新建生成</span>
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center gap-2 text-slate-400">
+                <span className="w-2 h-2 rounded-full bg-slate-500" />
+                <span>当前状态：空闲（暂无历史或运行中的渲染任务）</span>
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* =====================================================================
+          全局即时反馈与错误横幅（绝不静默：保存冲突/权限问题/操作结果即时可见）
+      ===================================================================== */}
+      {bannerAlert && (
+        <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 pt-3">
+          <div
+            role="alert"
+            className={`p-3 rounded-xl border flex items-start justify-between gap-3 text-xs shadow-sm ${
+              bannerAlert.type === 'error'
+                ? isDark
+                  ? 'bg-rose-950/60 border-rose-500/50 text-rose-200'
+                  : 'bg-rose-50 border-rose-300 text-rose-900'
+                : bannerAlert.type === 'warning'
+                ? isDark
+                  ? 'bg-amber-950/60 border-amber-500/50 text-amber-200'
+                  : 'bg-amber-50 border-amber-300 text-amber-900'
+                : bannerAlert.type === 'success'
+                ? isDark
+                  ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-200'
+                  : 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                : isDark
+                ? 'bg-blue-950/60 border-blue-500/50 text-blue-200'
+                : 'bg-blue-50 border-blue-300 text-blue-900'
+            }`}
+          >
+            <div className="flex items-start gap-2.5">
+              {bannerAlert.type === 'error' && <XCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />}
+              {bannerAlert.type === 'warning' && <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />}
+              {bannerAlert.type === 'success' && <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />}
+              {bannerAlert.type === 'info' && <Info className="w-4 h-4 text-blue-500 shrink-0 mt-0.5" />}
+              <div>
+                <div className="font-semibold text-sm">{bannerAlert.title}</div>
+                {bannerAlert.detail && <div className="mt-0.5 opacity-90">{bannerAlert.detail}</div>}
+              </div>
+            </div>
+            <button
+              onClick={() => setBannerAlert(null)}
+              className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+              aria-label="关闭提示"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          主工作区容器（支持全局加载中遮罩）
+      ===================================================================== */}
+      <main className="relative flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5">
+        {isLoadingOverlay && (
+          <div className="absolute inset-0 z-20 backdrop-blur-xs bg-black/30 rounded-2xl flex flex-col items-center justify-center gap-3">
+            <Loader2 className="w-8 h-8 text-emerald-400 animate-spin" />
+            <div className="px-4 py-2 rounded-lg bg-slate-900/90 text-white text-sm font-medium border border-slate-700">
+              正在与 DSH 工作区同步 PCB 工艺数据...
+            </div>
+          </div>
+        )}
+
+        {/* ===================================================================
+            TAB 1: 色号库（5套实物取样色卡 + 5个工艺色 + 即时保存 + 新增/删除 + 色差提示）
+        =================================================================== */}
+        {activeTab === 'palettes' && (
+          <div className="space-y-6">
+            {/* 顶部信息栏与实物取样色差提醒 */}
+            <div
+              className={`p-4 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                isDark ? 'bg-[#121824] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
+              }`}
+            >
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-lg font-bold">PCB 工艺色号库</h2>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-md font-mono text-xs border ${
+                      isDark
+                        ? 'bg-slate-800 border-slate-700 text-emerald-400'
+                        : 'bg-slate-100 border-slate-300 text-emerald-700'
+                    }`}
+                  >
+                    当前版本: {paletteVersion}
+                  </span>
+                  {lastSavedNotice && (
+                    <span className="inline-flex items-center gap-1 text-xs text-emerald-500 font-medium">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {lastSavedNotice}
+                    </span>
+                  )}
+                </div>
+
+                {/* 明确提示色号为实物取样、存在色差 */}
+                <div
+                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs border ${
+                    isDark
+                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                      : 'bg-amber-50 border-amber-200 text-amber-800'
+                  }`}
+                >
+                  <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+                  <span>
+                    提示：基准色号均为<strong>工厂实物样板分光取样</strong>，受阻焊油墨批次、覆铜厚度及屏幕显示校准影响，实际打样存在轻微色差；修改任意色值后将<strong>立即生效并自动保存</strong>。
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5 shrink-0">
+                <button
+                  onClick={() => setShowNewPaletteModal(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium shadow-sm transition cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>新增自拟色系</span>
+                </button>
+              </div>
+            </div>
+
+            {/* 分区一：实物取样色卡（5套标准基准） */}
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-5 rounded-full bg-emerald-500" />
+                  <h3 className="text-base font-bold">实物取样色卡</h3>
+                  <span
+                    className={`text-xs px-2 py-0.5 rounded font-medium ${
+                      isDark ? 'bg-emerald-500/15 text-emerald-300' : 'bg-emerald-100 text-emerald-800'
+                    }`}
+                  >
+                    标准打样基准 · {sampledPalettes.length} 套
+                  </span>
+                </div>
+                <span className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  点击色块或输入 HEX 色值可直接微调并即时保存
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {sampledPalettes.map((palette) => (
+                  <PaletteCard
+                    key={palette.id}
+                    palette={palette}
+                    isDark={isDark}
+                    onColorChange={handleColorChange}
+                    onDelete={handleDeletePalette}
+                    onCopyHex={handleCopyText}
+                    copiedKey={copiedKey}
+                  />
+                ))}
+              </div>
+            </section>
+
+            {/* 分区二：自拟色系（与实物色卡明确区分，支持新增与删除） */}
+            <section className="space-y-3 pt-2">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-5 rounded-full bg-violet-500" />
+                  <h3 className="text-base font-bold">自拟色系</h3>
+                  <span
+                    className={`text-xs px-2 py-0.5 rounded font-medium ${
+                      isDark ? 'bg-violet-500/15 text-violet-300' : 'bg-violet-100 text-violet-800'
+                    }`}
+                  >
+                    自定义扩展 · {customPalettes.length} 套
+                  </span>
+                </div>
+              </div>
+
+              {customPalettes.length === 0 ? (
+                <div
+                  className={`p-8 rounded-2xl border border-dashed text-center space-y-2 ${
+                    isDark ? 'bg-[#121824]/50 border-slate-800 text-slate-400' : 'bg-white/60 border-slate-300 text-slate-500'
+                  }`}
+                >
+                  <Sparkles className="w-7 h-7 mx-auto text-violet-400 opacity-80" />
+                  <p className="text-sm font-medium">暂无自拟色系</p>
+                  <p className="text-xs">点击右上角【新增自拟色系】可基于现有色卡创建个性化阻焊与丝印配色方案。</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {customPalettes.map((palette) => (
+                    <PaletteCard
+                      key={palette.id}
+                      palette={palette}
+                      isDark={isDark}
+                      onColorChange={handleColorChange}
+                      onDelete={handleDeletePalette}
+                      onCopyHex={handleCopyText}
+                      copiedKey={copiedKey}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* ===================================================================
+            TAB 2: 生成参数（运行参数 + 提示词 + ComfyUI 工作流与节点校验）
+        =================================================================== */}
+        {activeTab === 'params' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* 左列（5列）：运行参数 + 提示词配置 */}
+            <div className="lg:col-span-5 space-y-5">
+              {/* 区块 A：运行参数 */}
+              <div
+                className={`p-5 rounded-2xl border space-y-4 ${
+                  isDark ? 'bg-[#121824] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-bold flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-emerald-500" />
+                    <span>运行参数</span>
+                  </h2>
+
+                  {/* 批量 / 单张 分段开关 */}
+                  <div
+                    className={`inline-flex p-1 rounded-lg border text-xs font-medium ${
+                      isDark ? 'bg-[#0B0E14] border-slate-800' : 'bg-slate-100 border-slate-200'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setRunMode('batch')}
+                      className={`px-3 py-1 rounded-md transition cursor-pointer ${
+                        runMode === 'batch'
+                          ? 'bg-emerald-600 text-white shadow-xs'
+                          : isDark
+                          ? 'text-slate-400 hover:text-slate-200'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      批量模式
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRunMode('single')}
+                      className={`px-3 py-1 rounded-md transition cursor-pointer ${
+                        runMode === 'single'
+                          ? 'bg-emerald-600 text-white shadow-xs'
+                          : isDark
+                          ? 'text-slate-400 hover:text-slate-200'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      单张模式
+                    </button>
+                  </div>
+                </div>
+
+                {runMode === 'batch' ? (
+                  <div className="space-y-3.5 text-sm">
+                    {/* 原图目录 */}
+                    <div>
+                      <label className="block text-xs font-medium mb-1 opacity-80">原图目录</label>
+                      <div className="relative">
+                        <FolderOpen className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                        <input
+                          type="text"
+                          value={batchParams.sourceDir}
+                          onChange={(e) => setBatchParams({ ...batchParams, sourceDir: e.target.value })}
+                          placeholder="/workspace/inputs/..."
+                          className={`w-full pl-9 pr-3 py-2 rounded-lg border font-mono text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/40 ${
+                            isDark
+                              ? 'bg-[#0B0E14] border-slate-700 text-slate-100'
+                              : 'bg-slate-50 border-slate-300 text-slate-900'
+                          }`}
+                        />
+                      </div>
+                    </div>
+
+                    {/* 起始序号 + 数量 */}
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium mb-1 opacity-80">起始序号</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={batchParams.startIndex}
+                          onChange={(e) => setBatchParams({ ...batchParams, startIndex: parseInt(e.target.value, 10) || 0 })}
+                          className={`w-full px-3 py-2 rounded-lg border font-mono text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/40 ${
+                            isDark
+                              ? 'bg-[#0B0E14] border-slate-700 text-slate-100'
+                              : 'bg-slate-50 border-slate-300 text-slate-900'
+                          }`}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium mb-1 opacity-80">生成数量（张）</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={50}
+                          value={batchParams.count}
+                          onChange={(e) => setBatchParams({ ...batchParams, count: parseInt(e.target.value, 10) || 1 })}
+                          className={`w-full px-3 py-2 rounded-lg border font-mono text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/40 ${
+                            isDark
+                              ? 'bg-[#0B0E14] border-slate-700 text-slate-100'
+                              : 'bg-slate-50 border-slate-300 text-slate-900'
+                          }`}
+                        />
+                      </div>
+                    </div>
+
+                    {/* 默认色系 */}
+                    <div>
+                      <label className="block text-xs font-medium mb-1 opacity-80">默认色系</label>
+                      <select
+                        value={batchParams.paletteId}
+                        onChange={(e) => setBatchParams({ ...batchParams, paletteId: e.target.value })}
+                        className={`w-full px-3 py-2 rounded-lg border text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/40 ${
+                          isDark
+                            ? 'bg-[#0B0E14] border-slate-700 text-slate-100'
+                            : 'bg-slate-50 border-slate-300 text-slate-900'
+                        }`}
+                      >
+                        {palettes.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}（{p.type === 'sampled' ? '实物取样' : '自拟色系'} · {p.colors.solderMask}）
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* 随机种子 */}
+                    <div>
+                      <label className="block text-xs font-medium mb-1 opacity-80">随机种子 (Seed)</label>
+                      <div className="flex gap-2">
+                        <input
+                          type="number"
+                          value={batchParams.seed}
+                          onChange={(e) => setBatchParams({ ...batchParams, seed: parseInt(e.target.value, 10) || 0 })}
+                          className={`flex-1 px-3 py-2 rounded-lg border font-mono text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/40 ${
+                            isDark
+                              ? 'bg-[#0B0E14] border-slate-700 text-slate-100'
+                              : 'bg-slate-50 border-slate-300 text-slate-900'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBatchParams({ ...batchParams, seed: Math.floor(10000000 + Math.random() * 89999999) })
+                          }
+                          title="生成随机种子"
+                          className={`px-3 py-2 rounded-lg border text-xs flex items-center gap-1 cursor-pointer ${
+                            isDark
+                              ? 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-200'
+                              : 'bg-slate-100 border-slate-300 hover:bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          <Dices className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* 是否复用生成稿 */}
+                    <div
+                      className={`p-3 rounded-xl border flex items-center justify-between ${
+                        isDark ? 'bg-[#0B0E14]/70 border-slate-800' : 'bg-slate-50 border-slate-200'
+                      }`}
+                    >
+                      <div>
+                        <div className="text-xs font-medium">是否复用生成稿</div>
+                        <div className="text-[11px] opacity-65">开启后若目录内存在同名中间底稿则跳过重绘直接光绘分层</div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={batchParams.reuseDraft}
+                        onClick={() => setBatchParams({ ...batchParams, reuseDraft: !batchParams.reuseDraft })}
+                        className={`w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer ${
+                          batchParams.reuseDraft ? 'bg-emerald-600' : isDark ? 'bg-slate-700' : 'bg-slate-300'
+                        }`}
+                      >
+                        <div
+                          className={`w-5 h-5 rounded-full bg-white shadow-xs transform transition-transform ${
+                            batchParams.reuseDraft ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3.5 text-sm">
+                    {/* 单张：图片路径 */}
+                    <div>
+                      <label className="block text-xs font-medium mb-1 opacity-80">图片路径</label>
+                      <div className="relative">
+                        <FileImage className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                        <input
+                          type="text"
+                          value={singleParams.imagePath}
+                          onChange={(e) => setSingleParams({ ...singleParams, imagePath: e.target.value })}
+                          placeholder="/workspace/inputs/design.png"
+                          className={`w-full pl-9 pr-3 py-2 rounded-lg border font-mono text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/40 ${
+                            isDark
+                              ? 'bg-[#0B0E14] border-slate-700 text-slate-100'
+                              : 'bg-slate-50 border-slate-300 text-slate-900'
+                          }`}
+                        />
+                      </div>
+                    </div>
+
+                    {/* 单张：色系 */}
+                    <div>
+                      <label className="block text-xs font-medium mb-1 opacity-80">目标色系</label>
+                      <select
+                        value={singleParams.paletteId}
+                        onChange={(e) => setSingleParams({ ...singleParams, paletteId: e.target.value })}
+                        className={`w-full px-3 py-2 rounded-lg border text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/40 ${
+                          isDark
+                            ? 'bg-[#0B0E14] border-slate-700 text-slate-100'
+                            : 'bg-slate-50 border-slate-300 text-slate-900'
+                        }`}
+                      >
+                        {palettes.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}（{p.type === 'sampled' ? '实物取样' : '自拟色系'} · {p.colors.solderMask}）
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                {/* 启动运行入口 */}
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={handleStartRun}
+                    disabled={Boolean(runningTask) || !selectedWorkflow.valid}
+                    className={`w-full py-3 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition shadow-md ${
+                      runningTask || !selectedWorkflow.valid
+                        ? 'bg-slate-500/30 text-slate-400 cursor-not-allowed'
+                        : 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white cursor-pointer'
+                    }`}
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    <span>
+                      {runningTask
+                        ? '当前已有任务运行中...'
+                        : !selectedWorkflow.valid
+                        ? '工作流映射无效（无法启动）'
+                        : runMode === 'batch'
+                        ? `启动批量生成（共 ${batchParams.count} 张）`
+                        : '启动单张生成'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 区块 B：提示词配置 */}
+              <div
+                className={`p-5 rounded-2xl border space-y-3 ${
+                  isDark ? 'bg-[#121824] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-amber-400" />
+                    <h2 className="text-base font-bold">提示词配置</h2>
+                    <span
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium border"
+                      style={{
+                        borderColor: activeSelectedPalette.colors.solderMask,
+                        backgroundColor: `${activeSelectedPalette.colors.solderMask}22`
+                      }}
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-full"
+                        style={{ backgroundColor: activeSelectedPalette.colors.solderMask }}
+                      />
+                      {activeSelectedPalette.name}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleResetPrompt}
+                    disabled={!isPromptModified && currentPromptValue.trim() !== ''}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-medium transition ${
+                      isPromptModified || currentPromptValue.trim() === ''
+                        ? isDark
+                          ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-amber-300 cursor-pointer'
+                          : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-800 cursor-pointer'
+                        : 'opacity-40 cursor-not-allowed border-transparent'
+                    }`}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>恢复为默认提示词</span>
+                  </button>
+                </div>
+
+                <textarea
+                  rows={4}
+                  value={currentPromptValue}
+                  onChange={(e) => handlePromptChange(e.target.value)}
+                  placeholder={`留空时自动使用「${activeSelectedPalette.name}」默认提示词：\n${activeSelectedPalette.defaultPrompt}`}
+                  className={`w-full p-3 rounded-xl border text-xs leading-relaxed focus:outline-none focus:ring-2 focus:ring-emerald-500/40 ${
+                    isDark
+                      ? 'bg-[#0B0E14] border-slate-700 text-slate-100 placeholder:text-slate-500'
+                      : 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400'
+                  }`}
+                />
+
+                <div className="flex items-center justify-between text-[11px] opacity-75">
+                  <span>说明：若输入框留空，运行时将自动填充并使用所选色系的默认提示词。</span>
+                  <span className="font-mono">{currentPromptValue.trim() === '' ? '状态: 使用默认值' : isPromptModified ? '状态: 已自定义' : '状态: 默认基准'}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* 右列（7列）：ComfyUI 工作流选择、映射有效性校验与节点表 */}
+            <div
+              className={`lg:col-span-7 p-5 rounded-2xl border space-y-4 ${
+                isDark ? 'bg-[#121824] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-blue-400" />
+                  <h2 className="text-base font-bold">ComfyUI 工作流</h2>
+                </div>
+
+                {/* 提供打开 ComfyUI 的入口 */}
+                <a
+                  href="http://127.0.0.1:8188"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    showFeedback(
+                      'info',
+                      '正在唤醒本地 ComfyUI 工作台 (http://127.0.0.1:8188)',
+                      'DSH 插件桥接服务已就绪，可在独立窗口中编辑节点连线。'
+                    );
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition ${
+                    isDark
+                      ? 'bg-blue-500/15 hover:bg-blue-500/25 border-blue-500/40 text-blue-300'
+                      : 'bg-blue-50 hover:bg-blue-100 border-blue-300 text-blue-700'
+                  }`}
+                >
+                  <span>打开 ComfyUI</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+
+              {/* 工作流选择器 */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium opacity-80">选择使用的工作流文件</label>
+                <select
+                  value={selectedWorkflowId}
+                  onChange={(e) => setSelectedWorkflowId(e.target.value)}
+                  className={`w-full px-3 py-2.5 rounded-xl border font-mono text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/40 ${
+                    isDark
+                      ? 'bg-[#0B0E14] border-slate-700 text-slate-100'
+                      : 'bg-slate-50 border-slate-300 text-slate-900'
+                  }`}
+                >
+                  {WORKFLOWS.map((wf) => (
+                    <option key={wf.id} value={wf.id}>
+                      {wf.name} {wf.valid ? '✓ [映射有效]' : '✗ [映射异常]'}
+                    </option>
+                  ))}
+                </select>
+                <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  {selectedWorkflow.description}
+                </p>
+              </div>
+
+              {/* 节点映射有效性横幅（无效时明确说明原因） */}
+              {selectedWorkflow.valid ? (
+                <div
+                  className={`p-3 rounded-xl border flex items-center gap-2.5 text-xs ${
+                    isDark
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <div>
+                    <span className="font-bold">节点映射状态：有效</span>
+                    <span className="ml-2 opacity-90">
+                      全部 {selectedWorkflow.nodes.length} 个核心光绘与采样节点输入/输出端口均已正确绑定。
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  className={`p-3.5 rounded-xl border flex items-start gap-2.5 text-xs ${
+                    isDark
+                      ? 'bg-rose-950/50 border-rose-500/50 text-rose-200'
+                      : 'bg-rose-50 border-rose-300 text-rose-900'
+                  }`}
+                >
+                  <ShieldAlert className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <div className="font-bold text-sm">节点映射状态：无效（无法执行渲染）</div>
+                    <div className="leading-relaxed">原因说明：{selectedWorkflow.errorReason}</div>
+                  </div>
+                </div>
+              )}
+
+              {/* 工作流节点信息表格（全部等宽字体规范） */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold">工作流关键节点拓扑表</span>
+                  <span className="font-mono opacity-65">共 {selectedWorkflow.nodes.length} 个映射节点</span>
+                </div>
+
+                <div
+                  className={`overflow-x-auto rounded-xl border ${
+                    isDark ? 'border-slate-800' : 'border-slate-200'
+                  }`}
+                >
+                  <table className="w-full text-left border-collapse font-mono text-xs">
+                    <thead>
+                      <tr
+                        className={`border-b ${
+                          isDark
+                            ? 'bg-[#0B0E14] border-slate-800 text-slate-400'
+                            : 'bg-slate-100 border-slate-200 text-slate-600'
+                        }`}
+                      >
+                        <th className="py-2.5 px-3 whitespace-nowrap">节点编号</th>
+                        <th className="py-2.5 px-3 whitespace-nowrap">类型</th>
+                        <th className="py-2.5 px-3 whitespace-nowrap">标题</th>
+                        <th className="py-2.5 px-3">关键参数</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-500/15">
+                      {selectedWorkflow.nodes.map((node) => {
+                        const isNodeErr = node.status === 'error';
+                        return (
+                          <tr
+                            key={node.id}
+                            className={
+                              isNodeErr
+                                ? isDark
+                                  ? 'bg-rose-950/30 text-rose-200'
+                                  : 'bg-rose-50/80 text-rose-900'
+                                : isDark
+                                ? 'hover:bg-slate-800/40'
+                                : 'hover:bg-slate-50'
+                            }
+                          >
+                            <td className="py-2.5 px-3 font-bold whitespace-nowrap text-emerald-500">
+                              {node.id}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[11px] ${
+                                  isDark ? 'bg-slate-800 text-blue-300' : 'bg-blue-50 text-blue-700'
+                                }`}
+                              >
+                                {node.type}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap font-sans font-medium">
+                              {node.title}
+                            </td>
+                            <td className="py-2.5 px-3 text-[11px] break-all opacity-90">
+                              {node.params}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ===================================================================
+            TAB 3: 作品图库（原图 / 生成图 / 成品一组4张 + 缩略图灯箱大图 + 空状态）
+        =================================================================== */}
+        {activeTab === 'gallery' && (
+          <div className="space-y-5">
+            {/* 顶部三类切换与筛选栏 */}
+            <div
+              className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-4 ${
+                isDark ? 'bg-[#121824] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
+              }`}
+            >
+              {/* 三类切换：原图、生成图、成品 */}
+              <div className="flex flex-wrap items-center gap-2">
+                {[
+                  { id: 'original', label: '原图', desc: '原始线稿输入' },
+                  { id: 'generated', label: '生成图', desc: 'AI 渲染中间底稿' },
+                  { id: 'finished', label: '成品（4件套）', desc: '转换图 / 丝印 / 铜 / 露铜' }
+                ].map((cat) => {
+                  const active = galleryCategory === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      onClick={() => setGalleryCategory(cat.id)}
+                      className={`px-4 py-2 rounded-xl border text-xs font-medium transition flex items-center gap-2 cursor-pointer ${
+                        active
+                          ? 'bg-emerald-600 border-emerald-500 text-white shadow-sm'
+                          : isDark
+                          ? 'bg-[#0B0E14] border-slate-800 text-slate-300 hover:border-slate-700'
+                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span className="font-bold">{cat.label}</span>
+                      <span className={`text-[11px] ${active ? 'text-emerald-100' : 'opacity-60'}`}>
+                        {cat.desc}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* 色系筛选（可选出空状态以验证空提示） */}
+              <div className="flex items-center gap-2 text-xs">
+                <span className="opacity-70">按色系筛选：</span>
+                <select
+                  value={galleryPaletteFilter}
+                  onChange={(e) => setGalleryPaletteFilter(e.target.value)}
+                  className={`px-3 py-1.5 rounded-lg border text-xs ${
+                    isDark ? 'bg-[#0B0E14] border-slate-700 text-slate-200' : 'bg-slate-50 border-slate-300 text-slate-800'
+                  }`}
+                >
+                  <option value="all">全部色系 ({galleryItems.length})</option>
+                  {palettes.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                  <option value="empty-test">未归类测试分组 (0)</option>
+                </select>
+              </div>
+            </div>
+
+            {/* 空状态提示 */}
+            {filteredGalleryItems.length === 0 ? (
+              <div
+                className={`py-16 px-6 rounded-2xl border border-dashed text-center space-y-3 ${
+                  isDark ? 'bg-[#121824]/60 border-slate-800 text-slate-400' : 'bg-white border-slate-300 text-slate-500'
+                }`}
+              >
+                <Images className="w-12 h-12 mx-auto opacity-40" />
+                <div className="text-base font-bold">
+                  当前「{galleryCategory === 'original' ? '原图' : galleryCategory === 'generated' ? '生成图' : '成品'}」分类下暂无作品内容
+                </div>
+                <p className="text-xs max-w-md mx-auto">
+                  您可以切换顶部色系筛选条件，或前往【生成参数】启动新的渲染任务，生成结果将自动归档至此图库。
+                </p>
+                <div className="pt-2 flex items-center justify-center gap-2">
+                  {galleryPaletteFilter !== 'all' && (
+                    <button
+                      onClick={() => setGalleryPaletteFilter('all')}
+                      className="px-3.5 py-1.5 rounded-lg border border-slate-500/30 text-xs font-medium hover:bg-slate-500/10 cursor-pointer"
+                    >
+                      重置筛选条件
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setActiveTab('params')}
+                    className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-500 cursor-pointer"
+                  >
+                    前往生成作品
+                  </button>
+                </div>
+              </div>
+            ) : galleryCategory === 'finished' ? (
+              /* 成品展示：严格以一组 4 张的形式展示（转换图、丝印、铜、露铜） */
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+                {filteredGalleryItems.map((item) => {
+                  const pal = palettes.find((p) => p.id === item.paletteId) || palettes[0];
+                  const fourLayers = [
+                    { key: 'merged', label: '转换图' },
+                    { key: 'silkscreen', label: '丝印' },
+                    { key: 'copper', label: '铜' },
+                    { key: 'exposed', label: '露铜' }
+                  ];
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={`p-4 rounded-2xl border space-y-3 ${
+                        isDark ? 'bg-[#121824] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
+                      }`}
+                    >
+                      {/* 组标题与元数据 */}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-bold text-sm">{item.title}</span>
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border"
+                            style={{
+                              borderColor: pal.colors.solderMask,
+                              backgroundColor: `${pal.colors.solderMask}22`
+                            }}
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full"
+                              style={{ backgroundColor: pal.colors.solderMask }}
+                            />
+                            {pal.name}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[11px] opacity-65">
+                          {item.resolution} · {item.createdAt}
+                        </span>
+                      </div>
+
+                      {/* 一组 4 张光绘成品网格 */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        {fourLayers.map((layer) => (
+                          <button
+                            key={layer.key}
+                            type="button"
+                            onClick={() =>
+                              setLightboxData({
+                                item,
+                                palette: pal,
+                                variant: layer.key,
+                                variantLabel: layer.label
+                              })
+                            }
+                            className={`group relative rounded-xl overflow-hidden border text-left transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+                              isDark ? 'border-slate-700/80 hover:border-emerald-500' : 'border-slate-200 hover:border-emerald-500'
+                            }`}
+                          >
+                            <div className="aspect-square w-full overflow-hidden">
+                              <PcbArtworkPreview
+                                paletteColors={pal.colors}
+                                variant={layer.key}
+                                patternSeed={item.patternSeed}
+                              />
+                            </div>
+                            <div
+                              className={`px-2 py-1.5 flex items-center justify-between text-xs font-medium ${
+                                isDark ? 'bg-[#0B0E14] text-slate-200' : 'bg-slate-50 text-slate-800'
+                              }`}
+                            >
+                              <span>{layer.label}</span>
+                              <Eye className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 text-emerald-500 transition-opacity" />
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              /* 原图 / 生成图 单张缩略图网格 */
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                {filteredGalleryItems.map((item) => {
+                  const pal = palettes.find((p) => p.id === item.paletteId) || palettes[0];
+                  const catLabel = galleryCategory === 'original' ? '原图' : '生成图';
+
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() =>
+                        setLightboxData({
+                          item,
+                          palette: pal,
+                          variant: galleryCategory,
+                          variantLabel: catLabel
+                        })
+                      }
+                      className={`group rounded-2xl overflow-hidden border text-left transition cursor-pointer ${
+                        isDark
+                          ? 'bg-[#121824] border-slate-800 hover:border-emerald-500'
+                          : 'bg-white border-slate-200 hover:border-emerald-500 shadow-xs'
+                      }`}
+                    >
+                      <div className="aspect-square w-full relative overflow-hidden">
+                        <PcbArtworkPreview
+                          paletteColors={pal.colors}
+                          variant={galleryCategory}
+                          patternSeed={item.patternSeed}
+                        />
+                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition flex items-center justify-center">
+                          <span className="opacity-0 group-hover:opacity-100 px-2.5 py-1 rounded-full bg-black/75 text-white text-xs flex items-center gap-1 transition">
+                            <Eye className="w-3.5 h-3.5" />
+                            查看大图
+                          </span>
+                        </div>
+                      </div>
+                      <div className="p-2.5 space-y-1">
+                        <div className="font-mono text-xs font-semibold truncate">{item.title}.png</div>
+                        <div className="flex items-center justify-between text-[11px] opacity-70">
+                          <span>{pal.name}</span>
+                          <span className="font-mono">{item.resolution}</span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ===================================================================
+            TAB 4: 运行记录（任务列表 + 选中任务详情/输出目录/每张状态/失败原因/日志）
+        =================================================================== */}
+        {activeTab === 'history' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* 左侧（4列）：任务列表 */}
+            <div
+              className={`lg:col-span-4 p-4 rounded-2xl border space-y-3 ${
+                isDark ? 'bg-[#121824] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold">任务列表</h2>
+                <span className="text-xs opacity-65">刷新自动恢复状态 · 共 {tasks.length} 条</span>
+              </div>
+
+              {tasks.length === 0 ? (
+                <div className="py-12 text-center text-xs opacity-60">暂无运行任务记录</div>
+              ) : (
+                <div className="space-y-2.5">
+                  {tasks.map((task) => {
+                    const isSelected = selectedTask?.id === task.id;
+                    const badge = getStatusBadge(task.status);
+                    const total = Math.max(1, task.total);
+                    const successPct = Math.round((task.completed / total) * 100);
+                    const failedPct = Math.round((task.failed / total) * 100);
+
+                    return (
+                      <div
+                        key={task.id}
+                        onClick={() => setSelectedTaskId(task.id)}
+                        className={`p-3.5 rounded-xl border transition cursor-pointer space-y-2.5 ${
+                          isSelected
+                            ? isDark
+                              ? 'bg-slate-800/80 border-emerald-500/60 ring-1 ring-emerald-500/30'
+                              : 'bg-emerald-50/50 border-emerald-500 ring-1 ring-emerald-500/20'
+                            : isDark
+                            ? 'bg-[#0B0E14] border-slate-800 hover:border-slate-700'
+                            : 'bg-slate-50 border-slate-200 hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-bold">#{task.id}</span>
+                          <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-medium ${badge.cls}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${badge.staticDot}`} />
+                            {badge.label}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between text-xs opacity-80">
+                          <span>{task.paletteName} · {task.mode === 'batch' ? '批量' : '单张'}</span>
+                          <span className="font-mono font-semibold">
+                            完成 {task.completed + task.failed} / {task.total}
+                          </span>
+                        </div>
+
+                        {/* 迷你进度条 */}
+                        <div className={`w-full h-1.5 rounded-full overflow-hidden flex ${isDark ? 'bg-slate-800' : 'bg-slate-200'}`}>
+                          <div style={{ width: `${successPct}%` }} className="bg-emerald-500" />
+                          <div style={{ width: `${failedPct}%` }} className="bg-rose-500" />
+                        </div>
+
+                        {/* 运行中的任务支持直接在列表内取消 */}
+                        {task.status === 'running' && (
+                          <div className="pt-1 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleCancelTask(task.id);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/40 text-[11px] font-medium cursor-pointer"
+                            >
+                              <Square className="w-3 h-3 fill-current" />
+                              取消运行
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* 右侧（8列）：选中任务详情 */}
+            <div
+              className={`lg:col-span-8 p-5 rounded-2xl border space-y-5 ${
+                isDark ? 'bg-[#121824] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
+              }`}
+            >
+              {selectedTask ? (
+                <>
+                  {/* 任务头部摘要与输出目录 */}
+                  <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-500/15">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2.5">
+                        <h3 className="font-mono text-base font-bold">#{selectedTask.id}</h3>
+                        {(() => {
+                          const badge = getStatusBadge(selectedTask.status);
+                          return (
+                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-xs font-medium ${badge.cls}`}>
+                              <span className={`w-2 h-2 rounded-full ${badge.staticDot}`} />
+                              {badge.label}
+                            </span>
+                          );
+                        })()}
+                      </div>
+                      <div className="text-xs opacity-75">
+                        创建时间：<span className="font-mono">{selectedTask.createdAt}</span> · 工作流：
+                        <span className="font-mono">{selectedTask.workflowName}</span>
+                      </div>
+                    </div>
+
+                    {selectedTask.status === 'running' && (
+                      <button
+                        onClick={() => handleCancelTask(selectedTask.id)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-xs cursor-pointer"
+                      >
+                        <Square className="w-3.5 h-3.5 fill-current" />
+                        <span>取消此任务</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* 输出目录（等宽字体 + 一键复制） */}
+                  <div
+                    className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
+                      isDark ? 'bg-[#0B0E14] border-slate-800' : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 text-xs min-w-0">
+                      <FolderOpen className="w-4 h-4 text-emerald-500 shrink-0" />
+                      <span className="opacity-70 shrink-0">输出目录：</span>
+                      <span className="font-mono font-medium truncate">{selectedTask.outputDir}</span>
+                    </div>
+                    <button
+                      onClick={() => handleCopyText(selectedTask.outputDir, selectedTask.id)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs cursor-pointer ${
+                        isDark ? 'bg-slate-800 border-slate-700 hover:bg-slate-700' : 'bg-white border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      {copiedKey === selectedTask.id ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-500" />
+                          <span>已复制</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>复制路径</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* 每张图的处理状态与失败原因 */}
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider opacity-80">
+                      单张图像光绘处理明细（{selectedTask.completed + selectedTask.failed} / {selectedTask.total}）
+                    </h4>
+
+                    <div className={`overflow-x-auto rounded-xl border ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr
+                            className={`border-b ${
+                              isDark ? 'bg-[#0B0E14] border-slate-800 text-slate-400' : 'bg-slate-100 border-slate-200 text-slate-600'
+                            }`}
+                          >
+                            <th className="py-2 px-3 w-14">序号</th>
+                            <th className="py-2 px-3">文件名</th>
+                            <th className="py-2 px-3 w-24">处理状态</th>
+                            <th className="py-2 px-3 w-20">耗时</th>
+                            <th className="py-2 px-3">失败原因 / 备注</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-500/15">
+                          {selectedTask.items.map((item) => (
+                            <tr key={item.index} className={isDark ? 'hover:bg-slate-800/30' : 'hover:bg-slate-50'}>
+                              <td className="py-2 px-3 font-mono opacity-70">#{item.index}</td>
+                              <td className="py-2 px-3 font-mono font-medium">{item.fileName}</td>
+                              <td className="py-2 px-3 whitespace-nowrap">
+                                {item.status === 'success' && (
+                                  <span className="inline-flex items-center gap-1 text-emerald-500 font-medium">
+                                    <CheckCircle2 className="w-3.5 h-3.5" /> 成功
+                                  </span>
+                                )}
+                                {item.status === 'failed' && (
+                                  <span className="inline-flex items-center gap-1 text-rose-500 font-medium">
+                                    <XCircle className="w-3.5 h-3.5" /> 失败
+                                  </span>
+                                )}
+                                {item.status === 'processing' && (
+                                  <span className="inline-flex items-center gap-1 text-blue-400 font-medium">
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> 处理中
+                                  </span>
+                                )}
+                                {item.status === 'pending' && (
+                                  <span className="opacity-50">等待中</span>
+                                )}
+                                {item.status === 'cancelled' && (
+                                  <span className="text-amber-500">已取消</span>
+                                )}
+                              </td>
+                              <td className="py-2 px-3 font-mono opacity-75">{item.duration}</td>
+                              <td className="py-2 px-3">
+                                {item.error ? (
+                                  <span className="text-rose-400 font-medium">{item.error}</span>
+                                ) : item.status === 'success' ? (
+                                  <span className="opacity-60">已生成 4 件套光绘文件</span>
+                                ) : (
+                                  <span className="opacity-40">-</span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* 日志内容终端（等宽字体强制规范） */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-bold flex items-center gap-1.5">
+                        <Terminal className="w-4 h-4 text-emerald-500" />
+                        <span>执行日志输出</span>
+                      </h4>
+                      <button
+                        onClick={() => handleCopyText(selectedTask.logs.join('\n'), 'logs-' + selectedTask.id)}
+                        className="text-[11px] opacity-70 hover:opacity-100 flex items-center gap-1 cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>{copiedKey === 'logs-' + selectedTask.id ? '已复制全部日志' : '复制日志'}</span>
+                      </button>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-[#090C10] text-slate-200 border border-slate-800 font-mono text-xs leading-relaxed max-h-60 overflow-y-auto space-y-1">
+                      {selectedTask.logs.map((line, idx) => {
+                        const isErr = line.includes('[ERROR]');
+                        const isWarn = line.includes('[WARN]');
+                        return (
+                          <div
+                            key={idx}
+                            className={
+                              isErr
+                                ? 'text-rose-400'
+                                : isWarn
+                                ? 'text-amber-300'
+                                : 'text-slate-300'
+                            }
+                          >
+                            {line}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="py-20 text-center text-sm opacity-60">请在左侧选择一个任务以查看详情</div>
+              )}
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* =====================================================================
+          弹窗 1：新增自拟色系模态框
+      ===================================================================== */}
+      {showNewPaletteModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleCreateCustomPalette}
+            className={`w-full max-w-md rounded-2xl border p-5 space-y-4 shadow-2xl ${
+              isDark ? 'bg-[#151B28] border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">新增自拟色系</h3>
+              <button
+                type="button"
+                onClick={() => setShowNewPaletteModal(false)}
+                className="p-1 rounded hover:bg-slate-500/20 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-medium mb-1">自拟色系名称</label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={newPaletteName}
+                  onChange={(e) => setNewPaletteName(e.target.value)}
+                  placeholder="例如：哑光军工绿 / 樱花粉金"
+                  className={`w-full px-3 py-2 rounded-lg border text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+                    isDark ? 'bg-[#0B0E14] border-slate-700' : 'bg-slate-50 border-slate-300'
+                  }`}
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium mb-1">复制基准色卡参数</label>
+                <select
+                  value={newPaletteBaseId}
+                  onChange={(e) => setNewPaletteBaseId(e.target.value)}
+                  className={`w-full px-3 py-2 rounded-lg border text-xs ${
+                    isDark ? 'bg-[#0B0E14] border-slate-700' : 'bg-slate-50 border-slate-300'
+                  }`}
+                >
+                  {palettes.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}（{p.type === 'sampled' ? '实物取样' : '自拟色系'}）
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowNewPaletteModal(false)}
+                className="px-4 py-2 rounded-xl border border-slate-500/30 text-xs font-medium hover:bg-slate-500/10 cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+              >
+                确认创建
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* =====================================================================
+          弹窗 2：作品图库全屏大图查看器（支持关闭大图 & 成品四层快速切换）
+      ===================================================================== */}
+      {lightboxData && (
+        <div
+          onClick={() => setLightboxData(null)}
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-3xl rounded-2xl border overflow-hidden shadow-2xl flex flex-col ${
+              isDark ? 'bg-[#121824] border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
+            {/* 顶部信息与显眼关闭按钮 */}
+            <div className="px-4 py-3 border-b border-slate-500/20 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="font-mono font-bold text-sm truncate">{lightboxData.item.title}</span>
+                <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-xs font-medium">
+                  {lightboxData.variantLabel}
+                </span>
+                <span className="font-mono text-xs opacity-60 hidden sm:inline">
+                  {lightboxData.item.resolution}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setLightboxData(null)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 text-xs font-bold cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+                <span>关闭大图</span>
+              </button>
+            </div>
+
+            {/* 大图预览主体 */}
+            <div className="p-6 bg-[#090C10] flex items-center justify-center">
+              <div className="w-full max-w-[440px] aspect-square rounded-xl overflow-hidden shadow-2xl ring-1 ring-white/15">
+                <PcbArtworkPreview
+                  paletteColors={lightboxData.palette.colors}
+                  variant={lightboxData.variant}
+                  patternSeed={lightboxData.item.patternSeed}
+                />
+              </div>
+            </div>
+
+            {/* 底部快捷切换（若为成品4件套，允许在大图内无缝切换四层对比） */}
+            <div className="px-4 py-3 border-t border-slate-500/20 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="font-mono opacity-75">
+                色系：{lightboxData.palette.name} | Seed: {lightboxData.item.seed}
+              </div>
+
+              {['merged', 'silkscreen', 'copper', 'exposed'].includes(lightboxData.variant) && (
+                <div className="flex items-center gap-1.5">
+                  {[
+                    { key: 'merged', label: '转换图' },
+                    { key: 'silkscreen', label: '丝印' },
+                    { key: 'copper', label: '铜' },
+                    { key: 'exposed', label: '露铜' }
+                  ].map((tab) => (
+                    <button
+                      key={tab.key}
+                      onClick={() =>
+                        setLightboxData({
+                          ...lightboxData,
+                          variant: tab.key,
+                          variantLabel: tab.label
+                        })
+                      }
+                      className={`px-2.5 py-1 rounded-lg border font-medium cursor-pointer ${
+                        lightboxData.variant === tab.key
+                          ? 'bg-emerald-600 border-emerald-500 text-white'
+                          : 'border-slate-500/30 hover:bg-slate-500/10'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// 子组件：单套色卡卡片（展示 5 个工艺色、实时修改并自动保存、区分实物取样与自拟色系）
+// ============================================================================
+
+function PaletteCard({ palette, isDark, onColorChange, onDelete, onCopyHex, copiedKey }) {
+  const isSampled = palette.type === 'sampled';
+
+  return (
+    <div
+      className={`p-4 rounded-2xl border flex flex-col justify-between gap-3.5 transition ${
+        isSampled
+          ? isDark
+            ? 'bg-[#121824] border-slate-800'
+            : 'bg-white border-slate-200 shadow-xs'
+          : isDark
+          ? 'bg-[#141829] border-violet-500/35'
+          : 'bg-violet-50/30 border-violet-300 shadow-xs'
+      }`}
+    >
+      {/* 卡片头部：色系名称 + 实物取样/自拟色系徽章 + 删除按钮 */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <h4 className="font-bold text-sm truncate">{palette.name}</h4>
+          {isSampled ? (
+            <span
+              className={`px-2 py-0.5 rounded text-[11px] font-medium shrink-0 border ${
+                isDark
+                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              }`}
+            >
+              实物取样
+            </span>
+          ) : (
+            <span
+              className={`px-2 py-0.5 rounded text-[11px] font-medium shrink-0 border ${
+                isDark
+                  ? 'bg-violet-500/15 text-violet-300 border-violet-500/40'
+                  : 'bg-violet-100 text-violet-800 border-violet-300'
+              }`}
+            >
+              自拟色系
+            </span>
+          )}
+        </div>
+
+        {!isSampled && (
+          <button
+            type="button"
+            onClick={() => onDelete(palette)}
+            title="删除此自拟色系"
+            className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 transition cursor-pointer"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+
+      {/* 实时 PCB 5层叠层微缩预览图 */}
+      <PcbStackupSwatchPreview colors={palette.colors} />
+
+      {/* 5 个工艺色修改列表：基材、裸铜、铺铜阻焊、阻焊、丝印 */}
+      <div className="space-y-2">
+        {COLOR_LAYER_META.map((layer) => {
+          const hexVal = palette.colors[layer.key] || '#000000';
+          const copyId = `${palette.id}-${layer.key}`;
+
+          return (
+            <div
+              key={layer.key}
+              className={`px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2 ${
+                isDark ? 'bg-[#0B0E14]/90 border-slate-800/90' : 'bg-slate-50 border-slate-200/90'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                {/* 原生拾色器直接触发即时修改 */}
+                <label
+                  className="relative w-6 h-6 rounded-md overflow-hidden border border-black/20 dark:border-white/20 shrink-0 cursor-pointer shadow-xs"
+                  style={{ backgroundColor: hexVal }}
+                  title={`点击调整「${layer.label}」颜色（立即生效）`}
+                >
+                  <input
+                    type="color"
+                    value={hexVal}
+                    onChange={(e) => onColorChange(palette.id, layer.key, e.target.value)}
+                    className="opacity-0 w-full h-full cursor-pointer"
+                  />
+                </label>
+
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold leading-tight">{layer.label}</div>
+                  <div className="text-[10px] opacity-60 truncate">{layer.desc}</div>
+                </div>
+              </div>
+
+              {/* 等宽色值显示与直接输入 */}
+              <div className="flex items-center gap-1 shrink-0">
+                <input
+                  type="text"
+                  maxLength={7}
+                  value={hexVal}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (/^#?[0-9A-Fa-f]{0,6}$/.test(v)) {
+                      onColorChange(palette.id, layer.key, v);
+                    }
+                  }}
+                  aria-label={`${palette.name}-${layer.label}-色值`}
+                  className={`w-[76px] px-1.5 py-0.5 rounded border font-mono text-xs text-center uppercase focus:outline-none focus:ring-1 focus:ring-emerald-500 ${
+                    isDark ? 'bg-slate-900 border-slate-700 text-slate-200' : 'bg-white border-slate-300 text-slate-800'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => onCopyHex(hexVal, copyId)}
+                  title="复制色值"
+                  className="p-1 rounded opacity-60 hover:opacity-100 cursor-pointer"
+                >
+                  {copiedKey === copyId ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-500" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

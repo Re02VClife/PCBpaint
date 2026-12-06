@@ -1,0 +1,39 @@
+{
+  "name": "dsh-pcb-paint",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "PCB 工坊：在 DSH 右侧栏编辑色号库、批量把插画转成 PCB 艺术画（每张 4 个 PNG），带持久化任务与可恢复运行记录。",
+  "main": "index.js",
+  "exports": {
+    ".": { "default": "./index.js" },
+    "./client": { "default": "./client.js" },
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./assets/icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "palettes",
+    "schemas",
+    "locale",
+    "assets",
+    "docs",
+    "cordis.patch.yml"
+  ],
+  "icon": "assets/icon.svg",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "slots"
+      ]
+    }
+  },
+  "license": "MIT"
+}

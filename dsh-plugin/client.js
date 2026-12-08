@@ -107,15 +107,25 @@ window.__ModuleLoader__.load({
     const ON_LIGHT = '#111111'
     const ON_DARK = '#ffffff'
 
-    /** 读主题变量（默认取 :root），拿不到时返回空串。 */
+    /**
+     * 读主题变量。DSH 把 --dsw-* 挂在 <body> 上（不是 :root），只读 documentElement 会永远拿到空串、
+     * 于是「自动对比色」静默退回白字 —— 实测 2026-12-09：documentElement = ''，body = '#f9fafb'。
+     * 所以默认按 body → documentElement 依次取第一个非空值；也可以显式传元素（继承自祖先的自定义属性）。
+     */
     function readVar(name, el) {
-      const root = el ?? (typeof document !== 'undefined' ? document.documentElement : null)
-      if (!root || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return ''
-      try {
-        return String(window.getComputedStyle(root).getPropertyValue(name) || '').trim()
-      } catch {
-        return ''
+      const candidates = el
+        ? [el]
+        : (typeof document !== 'undefined' ? [document.body, document.documentElement].filter(Boolean) : [])
+      for (const node of candidates) {
+        if (!node || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') continue
+        try {
+          const value = String(window.getComputedStyle(node).getPropertyValue(name) || '').trim()
+          if (value) return value
+        } catch {
+          /* 下一个候选 */
+        }
       }
+      return ''
     }
 
     /** 解析 #RGB / #RRGGBB / rgb() / rgba()；解析失败返回 null。 */
@@ -174,9 +184,16 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         const compute = () => setOn(onColor(readVar('--dsw-alias-brand-primary')))
         compute()
-        const root = typeof document !== 'undefined' ? document.documentElement : null
-        const observer = root && typeof MutationObserver !== 'undefined' ? new MutationObserver(compute) : null
-        observer?.observe(root, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] })
+        // 变量挂在 <body> 上，所以 body 与 html 都要观察（切主题往往是给它们加 class / 改 style）
+        const targets = typeof document !== 'undefined'
+          ? [document.body, document.documentElement].filter(Boolean)
+          : []
+        const observer = targets.length && typeof MutationObserver !== 'undefined'
+          ? new MutationObserver(compute)
+          : null
+        for (const node of targets) {
+          observer?.observe(node, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] })
+        }
         const mq = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
           ? window.matchMedia('(prefers-color-scheme: dark)')
           : null

@@ -190,7 +190,9 @@ git log --oneline -1 origin/main  # 必须是本次 commit
 - `git add -A` 前先 `git status --porcelain`：`.test-out/`（约 60 MB 截图与测试脚手架）、`projects/`、
   `logs/` 都不该被暂存；它们已在 `.gitignore`，新增产物目录时同步补。
 - 不 `--force` 推送；远端有新提交时先带上同样的代理参数 `git pull --rebase`。
-- 代理没开导致 push 失败：把原始错误报给用户，不要反复重试。
+- 代理没开或 Clash 冷启动时，push 可能报 `TLS connect error: ... unexpected eof while reading`：
+  先用 `curl.exe -x http://127.0.0.1:7897 -I https://github.com` 确认代理通，再重试 **1 次**
+  （2026-12-09 实测：第一次 TLS 失败、原样重试即成功）；仍失败就把原始错误报给用户，不要连续重试。
 - 一次提交一件事：代码与文档分开；message 写「改了什么 + 为什么」，不要 `update`。
 
 ---
@@ -269,10 +271,10 @@ stateDir/jobs/<job_id>/   job.json  events.jsonl  stdout.log  stderr.log
 | commit | 内容 |
 |---|---|
 | `5785948` | 分层 PNG 改 RGBA 透明底（`write_layer` 加 `background`）、`contact_sheet` 按色系垫底、色号库删 `orange`（revision 5）、测试补透明底断言、README/SKILL 同步 |
-| 本文这次 | `AGENTS.md` 维护指南 + `.gitignore` 加 `.test-out/` |
+| `dab3883` | `AGENTS.md` 维护指南（含 §7 交付纪律）+ `.gitignore` 加 `.test-out/` |
 
-工作区应保持干净：`git status --short` 里只该出现运行产物（已被忽略）或明确的下一次改动。
-有未提交改动就先按 §7 走完交付，别把它留给下一个人。
+之后的提交看 `git log --oneline -5`。工作区应保持干净：`git status --short` 里只该出现运行产物（已被忽略）
+或明确的下一次改动。有未提交改动就先按 §7 走完交付，别把它留给下一个人。
 
 ---
 

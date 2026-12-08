@@ -97,6 +97,17 @@ def test_render_outputs_writes_four_png(tmp_path: Path) -> None:
     assert tuple(arr[13, 9]) == _rgb("#E6BC4E")     # 裸铜
     assert tuple(arr[35, 2]) == _rgb("#002B6B")     # 板底
 
+    # 分层必须是透明底：无墨迹处 alpha=0，不能被板底色填成实色
+    silk_png = np.asarray(Image.open(out / "01_分层_丝印.png"))
+    copper_png = np.asarray(Image.open(out / "02_分层_铜.png"))
+    gold_png = np.asarray(Image.open(out / "03_分层_露铜.png"))
+    for name, png in (("丝印", silk_png), ("铜", copper_png), ("露铜", gold_png)):
+        assert png.shape[-1] == 4, f"{name} 层应为 RGBA"
+        assert png[35, 2][3] == 0, f"{name} 层板底处应透明"
+    assert tuple(silk_png[3, 3]) == (*_rgb("#FFFFFF"), 255)
+    assert tuple(copper_png[20, 20]) == (*_rgb("#0061BE"), 255)
+    assert tuple(gold_png[13, 9]) == (*_rgb("#E6BC4E"), 255)
+
 
 def test_prompt_uses_card_colors(tmp_path: Path) -> None:
     lib = _lib(tmp_path)

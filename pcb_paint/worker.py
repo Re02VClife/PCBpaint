@@ -123,11 +123,24 @@ def _fragments(mask: np.ndarray) -> int:
     return max(0, int(n) - 1)
 
 
-def write_layer(mask: np.ndarray, color: str, base: str, dest: Path) -> None:
-    arr = np.zeros((*mask.shape, 3), dtype=np.uint8)
-    arr[:, :] = hex_rgb(base)
-    arr[mask] = hex_rgb(color)
-    Image.fromarray(arr, "RGB").save(dest, optimize=True)
+def write_layer(
+    mask: np.ndarray,
+    color: str,
+    dest: Path,
+    *,
+    background: str | None = None,
+) -> None:
+    """写一层 PNG：有墨迹处为该层颜色，其余**透明**（alpha=0）。
+
+    早期实现把板底色铺满整张，做成"印在板上"的观感；但分层文件一旦被叠加或导入，
+    整片底色就会变成实色挡住下层。现在板底只出现在 ``00_转换图`` 里，分层保持透明；
+    需要旧的实底效果时传 ``background``（如板底色）。
+    """
+    arr = np.zeros((*mask.shape, 4), dtype=np.uint8)
+    if background is not None:
+        arr[:, :] = (*hex_rgb(background), 255)
+    arr[mask] = (*hex_rgb(color), 255)
+    Image.fromarray(arr, "RGBA").save(dest, optimize=True)
 
 
 def render_outputs(layer_dir: Path, palette: PcbPalette, out_dir: Path) -> dict[str, Any]:
@@ -144,9 +157,9 @@ def render_outputs(layer_dir: Path, palette: PcbPalette, out_dir: Path) -> dict[
     canvas[masks["silk"]] = hex_rgb(colors["silk"])
     Image.fromarray(canvas, "RGB").save(out_dir / "00_转换图.png", optimize=True)
 
-    write_layer(masks["silk"], colors["silk"], colors["base"], out_dir / "01_分层_丝印.png")
-    write_layer(copper, colors["copper"], colors["base"], out_dir / "02_分层_铜.png")
-    write_layer(masks["gold"], colors["gold"], colors["base"], out_dir / "03_分层_露铜.png")
+    write_layer(masks["silk"], colors["silk"], out_dir / "01_分层_丝印.png")
+    write_layer(copper, colors["copper"], out_dir / "02_分层_铜.png")
+    write_layer(masks["gold"], colors["gold"], out_dir / "03_分层_露铜.png")
 
     return {
         "canvas": [w, h],
@@ -300,10 +313,22 @@ def parse_plan(text: str) -> dict[int, str]:
     return plan
 
 
-def contact_sheet(items: list[BatchResult], dest: Path, thumb_h: int = 300) -> None:
+def contact_sheet(
+    items: list[BatchResult],
+    dest: Path,
+    thumb_h: int = 300,
+    base_colors: dict[str, str] | None = None,
+) -> None:
+    """逐张对照表：原图 / 转换图 / 三层。
+
+    分层 PNG 现在是透明底，这里垫上该张的板底色再贴，对照表才看得见丝印白线；
+    转换图本身不透明，垫底对它没有影响。
+    """
+    base_colors = base_colors or {}
     rows = []
     for item in items:
         out = Path(item.out_dir)
+        base = hex_rgb(base_colors.get(item.palette, "#FFFFFF"))
         cells = []
         for label, path in (
             ("原图", Path(item.source)),
@@ -315,9 +340,11 @@ def contact_sheet(items: list[BatchResult], dest: Path, thumb_h: int = 300) -> N
             if not path.exists():
                 cells.append((label, None))
                 continue
-            im = Image.open(path).convert("RGB")
-            im.thumbnail((thumb_h * 2, thumb_h), Image.LANCZOS)
-            cells.append((label, im.copy()))
+            im = Image.open(path).convert("RGBA")
+            canvas = Image.new("RGB", im.size, base)
+            canvas.paste(im, mask=im.split()[-1])
+            canvas.thumbnail((thumb_h * 2, thumb_h), Image.LANCZOS)
+            cells.append((label, canvas.copy()))
         rows.append((item.title, cells))
     if not rows:
         return
@@ -400,5 +427,10 @@ def run_batch(
               elapsed_s=round(time.time() - began, 1), out_dir=str(out_root))
     print(f"\n本批成功 {ok}/{len(batch)}")
     if contact:
-        contact_sheet(batch, out_root / f"contact_{start:02d}-{start + len(batch) - 1:02d}.png")
+        base_colors = {p.slug: p.mask for p in palettes_by_index.values()}
+        contact_sheet(
+            batch,
+            out_root / f"contact_{start:02d}-{start + len(batch) - 1:02d}.png",
+            base_colors=base_colors,
+        )
     return batch

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "revision": 4,
-  "updated_at": "2026-12-06T18:45:11.457Z",
+  "revision": 5,
+  "updated_at": "2026-12-06T20:19:33.152Z",
   "fields": [
     "substrate",
     "copper",
@@ -141,20 +141,6 @@
         "copper_mask": "#D98BA8",
         "mask": "#3A1F2A",
         "silk": "#FFF6F8"
-      }
-    },
-    {
-      "slug": "orange",
-      "name": "暖橙",
-      "description": "暖橙板（自拟）：橙色阻焊 + 亮金，适合暖阳、秋色。",
-      "source": "estimated",
-      "note": "",
-      "colors": {
-        "substrate": "#2A1508",
-        "copper": "#F0D080",
-        "copper_mask": "#D2691E",
-        "mask": "#2A1508",
-        "silk": "#FFF3E8"
       }
     },
     {

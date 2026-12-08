@@ -62,8 +62,8 @@ pcb_paint/
 dsh-plugin/
   index.js              # 装配 9 个 Service + 注册路由与工具
   client.js             # 右侧栏面板（React.createElement，无构建）
-  lib/routes.js         # /pcb/*（17 条）
-  lib/services/         # palette / job / prompt / prompt-library / preset / workflow / gallery / comfy / fs
+  lib/routes.js         # /pcb/*（18 条）
+  lib/services/         # palette / job / prompt / prompt-library / preset / workflow / gallery / comfy / fs / import
   lib/security/         # path-guard / request-validator（CSRF + Origin）
   lib/runtime/          # python-runner + event-parser
 
@@ -105,6 +105,14 @@ projects/                # 运行产物，不进 git
 - 改 `client.js` **刷新页面即可**（host 会重新打包 client bundle）。
   **改 host 侧（`index.js` / `lib/**`）必须重载插件**才生效：`plugin_manager set_plugin` 把
   `include:pcb-paint` 置 `enabled:false` 再置 `true`。不用重启 DSH；重载会换 CSRF token，前端自己会重拉 `/pcb/health`。
+
+### 5.1.1 单张图片从哪里来（拖入 / 粘贴 / 选文件 / 从图库选）
+- 面板根 div 带 `data-pcb-panel="root"`，整块都是拖放目标；隐藏 input 带 `data-pcb-file-input="image"`（e2e 用这两个锚点，别靠文本猜）。
+- **Desktop 窗口有 `window.__DSH_HOST_PATHS__.pathFor(file)`**（Electron `webUtils.getPathForFile`，
+  由 `lib/preload-app.cjs` 注入），拖入 / 文件对话框选中的 File 能换回真实路径 → 零副本，Python 读的就是用户原图。
+- **浏览器形态没有这个 bridge**，剪贴板截图也没有源文件 → 兜底 `POST /pcb/import` 把字节落一份到
+  `stateDir/imports/`，用返回的绝对路径。UI 文案会随 `hasHostPathBridge()` 自动变（"不复制" / "会复制一份"）。
+- 粘贴只在「焦点在面板内」或「最近 30 秒点过面板」时接管，且没有文件就完全放行——否则会抢走聊天框里粘贴图片的默认行为。
 
 ### 5.2 加一条 `/pcb/*` 路由或工具
 1. `dsh-plugin/lib/services/<x>-service.js` 写逻辑（抛 `HttpError(status, code, message)`）。
@@ -250,11 +258,12 @@ git log --oneline -1 origin/main  # 必须是本次 commit
 ### 9.3 `/pcb/*` 路由
 
 `probe` `health` `palettes`(GET/PUT) `prompt` `prompts`(GET/PUT) `presets`(GET/PUT) `workflows`
-`gallery` `comfy` `file` `open`(POST) `run`(POST) `jobs` `jobs/:id`(GET/DELETE) `jobs/:id/cancel`
+`gallery` `comfy` `file` `open`(POST) `import`(POST) `run`(POST) `jobs` `jobs/:id`(GET/DELETE) `jobs/:id/cancel`
 
 > `DELETE /pcb/jobs/:id?purge=1` 是软删记录（可选连产物一起删，服务端只允许删 `outputDir/<id>` 这一层）；
 > 运行中的任务返回 409 `job_active`。`POST /pcb/open` 调资源管理器打开/选中，
 > 文件一律只「选中」不「执行」，且刻意不套 `allowRoots`（预设图库是任意本地目录）。
+> `POST /pcb/import` 的 body 是图片二进制（不是 JSON），落盘到 `stateDir/imports/`。
 
 ### 9.4 落盘结构
 
@@ -263,6 +272,9 @@ projects/<name>/           source/ prompts/ previews/ final/ layers/ eda/ report
 <palette outputDir>/<job_id>/<NN>_<stem>/
   00_转换图.png 01_分层_丝印.png 02_分层_铜.png 03_分层_露铜.png  _work/{generated.png,prompt.md}
 stateDir/jobs/<job_id>/   job.json  events.jsonl  stdout.log  stderr.log
+stateDir/imports/         <时间戳>_<原文件名>   （浏览器形态 / 剪贴板截图的兜底副本）
+stateDir/prompts.json     用户自存的多套提示词
+stateDir/presets.json     收藏的固定图库目录
 ```
 
 ---
@@ -283,6 +295,7 @@ stateDir/jobs/<job_id>/   job.json  events.jsonl  stdout.log  stderr.log
 
 | commit | 内容 |
 |---|---|
+| `734692c` | 单张图片来源：拖入 / 粘贴 / 选文件 / 从图库选；Desktop 走 `__DSH_HOST_PATHS__.pathFor` 零副本，浏览器与剪贴板截图兜底 `POST /pcb/import` |
 | `ea02e81` | 插件后端：提示词库 `prompts.json`、预设图库 `presets.json`、`POST /pcb/open`（资源管理器打开/选中，文件只选中不执行）、`DELETE /pcb/jobs/:id?purge=1`（软删 + 产物逐级校验）；契约 `docs/UI-OPT-CONTRACT.md` |
 | `26381b2` | UI 布局：色卡 `auto-fill` 多列（230~470px）、主按钮自动对比色、图库缩略图 `contain` + 筛选栏 `sticky`、生成参数 `auto-fit` 分栏 |
 | `5ce434f` | UI 功能：提示词管理弹层（全局一库 + 可选色系标签）、图库「打开位置」、任务增删、原图目录预设 chip + 打开文件夹；顺手修 P1-7 切色系清空提示词 |

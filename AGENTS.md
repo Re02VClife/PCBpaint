@@ -1,0 +1,296 @@
+# AGENTS.md — PCB Art Automation 维护指南
+
+> 给后续接手的 agent / 维护者。只写「改代码前必须知道的事实」和「改完怎么验」，
+> 用户文档看 `README.md`，接口契约看 `docs/CONTRACT.md`。
+> 事实快照：**2026-12-09**（V1.3 / 507 个测试 / 色号库 revision 5 / 11 套）。
+
+---
+
+## 1. 一句话与四层职责
+
+把一张插画变成**可以直接打样**的 PCB 艺术画：
+`参考图 → Qwen 生图 → 四色量化 → 丝印/铜/开窗三层 → 嘉立创 EDA 写板 → Gerber 数值验收`。
+
+| 层 | 位置 | 只负责 |
+|---|---|---|
+| 核心流水线 | `pcb_art/` | 状态机、审批、量化、矢量化、写板、Gerber 审计、闸门 |
+| 批量插件 | `pcb_paint/` | 一张图 → 4 个 PNG + 可编辑色号库；`python -m pcb_paint` |
+| 右侧栏 UI | `dsh-plugin/` | DSH 插件：色号库 / 生成参数 / 图库 / 运行记录；`/pcb/*` 路由 + 2 个模型工具 |
+| 物料与知识 | `palettes/` `workflows/` `skills/` `config.yaml` | 色号库、ComfyUI 工作流与节点映射、4 个 Skill、唯一配置源 |
+
+**不要跨层改**：UI 不直接调 Python 模块（只走 `/pcb/*`），`pcb_art` 不认识插件，色号库是 Python 与插件共用的一份 JSON。
+
+---
+
+## 2. 先跑这三条（60 秒建立事实）
+
+```powershell
+.\.venv\Scripts\python.exe -m pcb_art doctor          # 配置 / ComfyUI / EDA 三块状态
+.\.venv\Scripts\python.exe -m pytest                  # 期望 506 passed, 1 skipped（合计 507）
+.\.venv\Scripts\python.exe -m pcb_paint palettes list # 期望 12 行（见 §8 坑 3）
+```
+
+当前基线（2026-12-09）：ComfyUI **离线**、EDA **daemon 正常但无窗口连上**、
+`palettes/pcb_colors.json` **revision 5 / 11 套**、工作区干净（最近交付见 §11）。
+
+> 测试统计：`pytest -q` 实际输出 **506 passed, 1 skipped**（合计 507）。
+> 注意 `pyproject.toml` 的 `addopts` 已含 `-q`，命令行再加 `-q` 等于 `-qq`，
+> **会吞掉最后的统计行**；要看汇总用 `.\.venv\Scripts\python.exe -m pytest`（不带 `-q`）
+> 或 `-o addopts=""`。README 里的 `494 passed` 是旧值。
+
+---
+
+## 3. 目录地图（会改到的部分）
+
+```
+pcb_art/                # 核心。改行为优先在这里，不要动 plugins
+  config.py             # 唯一配置加载点（config.yaml）
+  state.py              # 状态机 + 审批哈希（改这里最容易破坏不变量）
+  pipeline.py           # 图像 → 图层总编排（flat / lineart / exact）
+  layer_specs.py        # ★ 视觉层 ↔ 制造层 的唯一语义基准
+  eda_bridge.py         # 唯一写板通道（Run API Gateway）
+  eda_preflight.py      # 身份 / 空板 / 专用艺术板登记
+  eda_idempotency.py    # 清理双回读 / 写后计数 / 幂等指纹
+  gerber_audit.py gates.py manufacturing.py
+  cli.py                # 命令入口（typer）
+
+pcb_paint/
+  palette.py            # 色号库：5 语义位 / 增删改 / 色卡预览 / 提示词
+  worker.py             # 单张/批量：生成 → 分层 → 4 PNG + JSONL 事件
+  cli.py                # one / batch / palettes
+
+dsh-plugin/
+  index.js              # 装配 6 个 Service + 注册路由与工具
+  client.js             # 右侧栏面板（React.createElement，无构建）
+  lib/routes.js         # /pcb/*（12 条）
+  lib/services/         # palette / job / prompt / workflow / gallery / comfy
+  lib/security/         # path-guard / request-validator（CSRF + Origin）
+  lib/runtime/          # python-runner + event-parser
+
+palettes/pcb_colors.json # 唯一色号库；UI 与 CLI 共写，带 revision 乐观锁
+workflows/               # ComfyUI API 格式工作流 + node_mapping.json
+skills/                  # director / pipeline / eda-builder / batch-paint
+projects/                # 运行产物，不进 git
+.test-out/               # 测试脚手架与截图：已进 .gitignore，不进仓库
+```
+
+---
+
+## 4. 不变量（改代码不许破坏）
+
+1. **四色 = 四类制造几何**，不是四层颜料。
+   `gold = 铜 ∩ 阻焊开窗`；只有开窗没有铜 → 不产生裸铜。开窗区内无铜像素必须为 0（硬校验）。
+2. **两道人工闸门**：`PREVIEW_APPROVED` / `LAYERS_APPROVED` 绑定产物哈希；产物一变审批立即失效。
+   `approve-*` 只能由人触发，agent 不得代签。
+3. **`pipeline.style: exact`（默认）不做任何形态学清理**：开闭运算、填孔、加粗、降噪全关，小孤岛不合并。
+   这是用还原度换可制造性的**设计取舍**，不是 bug。
+4. **清理不信返回值**：`clear_all` 曾静默返回 `{fills:0}` 却没删，导致叠画三套。清理后必须回读为 0 才继续。
+5. **分层 PNG 是 RGBA 透明底**（2026-12 改）：`01_丝印` / `02_铜` / `03_露铜` 无墨迹处 `alpha=0`；
+   板底色只出现在 `00_转换图`（不透明）。改 `write_layer` 时保留 `background` 参数以兼容旧实底效果；
+   `contact_sheet` 会自己按色系 `mask` 色垫底。
+6. **色号库是 5 个语义位**：`substrate / copper / copper_mask / mask / silk`；写操作必须带 `expectedRevision`。
+7. **闸门结果只有四种**：`PASS / FAIL / UNKNOWN / WAIVED`；`UNKNOWN` 不得自动转 `PASS`。
+
+---
+
+## 5. 常见改动怎么做
+
+### 5.1 改 UI 文案 / 样式 / 交互
+- 全部在 `dsh-plugin/client.js`：`C` 是内联样式表，`Panel` 管四个 tab，`TopTask / ParamsPane / GalleryPane / RunsPane` 是分区。
+- 用 DSH 主题变量（`--dsw-alias-*`），不要写死颜色。
+- **深色主题下 `--dsw-alias-brand-primary` 解析为近白 `#F9FAFB`**，只能当文字色，不能当按钮填充色
+  （现有主 CTA 就是这个坑：白底白字，见 §8 坑 1）。
+- 只改 client 不需要重启 DSH：`pnpm run dev:web` 在跑时会 HMR；否则刷新页面即可（Client 插件由 host 重新打包）。
+
+### 5.2 加一条 `/pcb/*` 路由或工具
+1. `dsh-plugin/lib/services/<x>-service.js` 写逻辑（抛 `HttpError(status, code, message)`）。
+2. `lib/routes.js` 接路由；写操作必须过 `validateRequest`（CSRF + Origin）。
+3. 若要暴露给模型：`lib/tools.js` 加工具定义，并同步 `dsh-plugin/docs/API.md`。
+
+### 5.3 改分层算法 / 输出格式
+1. 改 `pcb_art/pipeline.py` 或 `pcb_paint/worker.py`；
+2. 跑 `pytest -q tests/test_exact_mode.py tests/test_pcb_paint.py tests/test_vectorizer.py`；
+3. 真跑一张验证像素：`pcb_paint one <图> -p blue -o tmp\one`，检查 4 个 PNG 的 `mode` 与 alpha；
+4. 动了 EXACT 语义必须同步 `docs/CONTRACT.md` 和 `README.md` 的「关键设计决策」。
+
+### 5.4 加 / 改色系
+- 优先改 `palettes/pcb_colors.json`：新增对象要含 `slug / name / source / colors{5}`，并把 `revision +1`。
+- `source: card` = 内置实物色卡（UI 不给删），`estimated` = 自拟。
+- 不要只改文件不改 revision：UI 的乐观锁会认为没变化。
+
+### 5.5 改提示词 / 生成参数
+- 色系默认提示词在 `pcb_paint/palette.py`（`prompt` 系列）；UI 的「提示词配置」只是展示与覆盖，**切色系会重载默认值并清空用户输入**（已知缺陷，见报告 P1-7）。
+- ComfyUI 工作流与节点映射在 `workflows/`；`/pcb/workflows` 会校验映射，无效时前端禁用启动。
+
+### 5.6 加测试
+- 命名 `tests/test_<module>.py`，镜像被测模块；用 `tmp_path`，不要碰真实 `projects/` 与 `palettes/`。
+- 保护不变量的负向测试优先（如 `test_gerber_audit.py` 的 Y 平移 / 区域翻倍）。
+
+---
+
+## 6. 验收清单（提交前）
+
+| 改了什么 | 必须跑 / 看什么 |
+|---|---|
+| Python 任意模块 | `pytest`（506 passed, 1 skipped）、`pcb_art doctor` |
+| `state.py` / 审批 | `pytest tests/test_state.py`，并手工确认旧审批会失效 |
+| 分层 / 输出 | `pcb_paint one` 一张，检查 4 PNG 尺寸=原图、三个分层 RGBA、转换图 RGB |
+| UI（client.js） | 打开右侧栏四 tab 截图；深色主题下对比度；1024 视口 tab 不折行 |
+| 路由 / 安全 | 无 cookie、错 Origin、非法 JSON 应 4xx 而非 500；路径穿越应 403 |
+| 色号库 | `revision +1`、11 套、每套 5 个字段；UI 与 `pcb_paint palettes list` 一致 |
+| EDA 写板 | `eda target` → `to-eda --yes --verify-idempotency` → `audit-gerber` → `gates` |
+
+**UI 冒烟脚本**：`.test-out\pcb_ui.py`（用**系统** `python`，Playwright 装在那里，不在 `.venv`）。
+它从 `$DSH_HOME\.credentials.yaml` 只读生成登录 cookie，不改配置。
+该目录是临时脚手架，清理后按 §5.1 用 Playwright 重建即可（核心只有三步：加载页面、打开右侧栏、点「PCB 工坊」）。
+
+---
+
+## 7. 交付（每次改完必做）
+
+别把改动留在工作区。**门槛过了就必须提交并推送**，否则下一个人（或下一次会话）看到的是半成品。
+
+### 7.1 门槛：typecheck + test
+
+本项目没有独立的 `typecheck` 脚本，用下面两条代替，**都必须过**：
+
+```powershell
+.\.venv\Scripts\python.exe -m compileall -q pcb_art pcb_paint   # 语法/导入级检查
+.\.venv\Scripts\python.exe -m pytest                            # 506 passed, 1 skipped
+```
+
+动了 `dsh-plugin/` 再补一条 JS 语法检查：`node --check dsh-plugin/client.js`（`index.js` 是 ESM，
+用 `node --input-type=module --check < dsh-plugin/index.js`；更省事是刷新页面确认面板能出来）。
+以后若引入 ruff / mypy，把对应命令加进 §7.1，不要只跑 pytest。
+
+### 7.2 提交并推 GitHub
+
+本机直连 `github.com` 会被 TLS 重置，**必须走 Clash 代理 `127.0.0.1:7897`**。
+本仓库默认分支是 **`main`**（不是 `master`，照抄旧模板会因分支不存在而失败）。
+
+```bash
+git add -A
+git commit -m "feat: 简述这次改动"
+git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 push origin main
+```
+
+PowerShell 逐行执行同样的命令即可（`git -c ...` 语法与 bash 一致）。
+
+### 7.3 确认真的推上去了
+
+```powershell
+git status -sb                    # 期望 "## main...origin/main"，没有 ahead
+git log --oneline -1 origin/main  # 必须是本次 commit
+```
+
+`push` 没报错不等于成功（代理超时也可能静默返回），以 `origin/main` 上的 commit 为准。
+
+### 7.4 护栏
+
+- `git add -A` 前先 `git status --porcelain`：`.test-out/`（约 60 MB 截图与测试脚手架）、`projects/`、
+  `logs/` 都不该被暂存；它们已在 `.gitignore`，新增产物目录时同步补。
+- 不 `--force` 推送；远端有新提交时先带上同样的代理参数 `git pull --rebase`。
+- 代理没开导致 push 失败：把原始错误报给用户，不要反复重试。
+- 一次提交一件事：代码与文档分开；message 写「改了什么 + 为什么」，不要 `update`。
+
+---
+
+## 8. 已知陷阱（血泪，按踩到概率排序）
+
+1. **主 CTA 白底白字**：`C.primary` 用 brand 填充 + 写死 `color:#fff`，深色主题下 1.045:1。
+   见到"按钮像空白条"就是这个，别怀疑渲染。
+2. **批量任务全失败仍记 `done`**：`cmd_batch` 不因单张失败退非零，job 状态是 green「已完成」+ 红条；
+   还会被幂等键锁住，修好 ComfyUI 也重跑不了。单张失败则是 `failed`，两者终态不一致。
+3. **CLI 与文件不一致**：`pcb_paint palettes list` 固定 12 套（默认集含 `orange`），文件/UI 是 11 套
+   （`orange` 已从 JSON 删除）。CLI 任意 `set` 会把 `orange` 注回文件。改色号库优先走 UI/HTTP，或先修
+   `PaletteLibrary.load()`（存在文件时应完全以文件为准，而不是在默认 11 套上覆盖）。
+4. **`/pcb/*` 没有会话认证**：不带 cookie 可读 health（含 CSRF token）/palettes/jobs/gallery/file；
+   服务同时监听局域网地址，且不校验 Host。公网隧道可达性未实测，但路由层确实无鉴权。
+5. **图库色系筛选会吞掉数字目录**：`paletteOf()` 只匹配 `job_\d+_\d+_[0-9a-f]+`，22 个 `01_…22_…`
+   目录被过滤成 0 组，UI 显示"暂无作品"。原图/生成图分类下这个筛选是装饰。
+6. **空目录被当成当前目录**：`input` 传空串时 `String("" ?? default)` 不会回退，Python `Path("") == "."`，
+   会去扫 `D:\vscode\PCBpaint`。
+7. **EDA 有两套通道**：`doctor` 检查的是 **easyeda-agent daemon**（60832，要窗口连上）；
+   真正写板走 **EdaBridge / Run API Gateway**（4962x 自动发现）。doctor 的 `connector_missing`
+   不等于写板不可用，别据此改 `eda_bridge.py`。
+8. **DSH 重启会换端口**：不要写死 `127.0.0.1:57131`；用 `$env:DSH_WEB_URL` 或 `dsh web` 打印的 URL。
+   重启后插件内存里的 job 记录会清空（`/pcb/jobs` 从 20 条回到磁盘的 5 条），这是正常的。
+9. **`/pcb/jobs` 有内存态**：删掉 `stateDir/jobs/<id>` 后接口仍会返回该任务（幽灵数据），重启才消失。
+10. **`projects/` 不进 git**：`.gitignore` 里是 `projects/*`。不要 `git add -f` 产物；要归档就打包到 `docs/` 或发布页。
+11. **写文件用 read/write 工具**，不要 `Set-Content` 改 `config.yaml` / `pcb_colors.json`（CRLF + 编码会炸）。
+    Git 警告 `LF will be replaced by CRLF` 是仓库既有状态，不要顺手批量转换换行符。
+12. **`.test-out/` 已进 .gitignore**（约 60 MB 截图与测试脚手架）：`git add -A` 前仍要 `git status --short` 扫一眼，
+    新增类似产物目录时同步补 `.gitignore`，否则一次 `add -A` 就会把它们推上 GitHub。
+
+---
+
+## 9. 速查
+
+### 9.1 `pcb_art` 命令
+
+`init` `status` `doctor` `source` `analyze` `prompt` `preview` `approve-preview` `layers`
+`approve-layers` `projects` `to-eda` `audit-gerber` `measure` `gates` `risks` `eda`
+
+### 9.2 `pcb_paint` 命令
+
+`one <图> -p <slug> -o <目录>` ｜ `batch -i <目录> -o <目录> --start --count --palettes --default-palette`
+｜ `palettes list|show|set|add|remove|preview|prompt`
+
+### 9.3 `/pcb/*` 路由
+
+`probe` `health` `palettes`(GET/PUT) `prompt` `workflows` `gallery` `comfy` `file`
+`run`(POST) `jobs` `jobs/:id` `jobs/:id/cancel`
+
+### 9.4 落盘结构
+
+```
+projects/<name>/           source/ prompts/ previews/ final/ layers/ eda/ reports/ project_state.json
+<palette outputDir>/<job_id>/<NN>_<stem>/
+  00_转换图.png 01_分层_丝印.png 02_分层_铜.png 03_分层_露铜.png  _work/{generated.png,prompt.md}
+stateDir/jobs/<job_id>/   job.json  events.jsonl  stdout.log  stderr.log
+```
+
+---
+
+## 10. 边界（不要做）
+
+- 不代签 `approve-preview` / `approve-layers`，不改审批哈希。
+- 不删 `projects/` 下的产物；测试任务只删自己创建的 `job_id` 目录，删前打印清单。
+- 不启动 / 关闭用户的 ComfyUI 与 EasyEDA；不在用户没要求时跑批量生成。
+- 不 `--force-into-nonempty`；不对非空板写。
+- 不把 Qwen 生成的图直接当制造文件（必须过量化 + 矢量 + 校验）。
+- 不改 `~/.dsh/AGENTS.md` 等全局配置。
+- 没有书面要求时不改插件安装方式（`plugin_manager` / `cordis.patch.yml`）。
+
+---
+
+## 11. 最近交付（2026-12-09）
+
+| commit | 内容 |
+|---|---|
+| `5785948` | 分层 PNG 改 RGBA 透明底（`write_layer` 加 `background`）、`contact_sheet` 按色系垫底、色号库删 `orange`（revision 5）、测试补透明底断言、README/SKILL 同步 |
+| 本文这次 | `AGENTS.md` 维护指南 + `.gitignore` 加 `.test-out/` |
+
+工作区应保持干净：`git status --short` 里只该出现运行产物（已被忽略）或明确的下一次改动。
+有未提交改动就先按 §7 走完交付，别把它留给下一个人。
+
+---
+
+## 12. 文档与证据索引
+
+| 文档 | 内容 |
+|---|---|
+| `docs/CONTRACT.md` | 模块契约与不变量（改行为先读） |
+| `docs/HANDOFF.md` | 交接：当前真实状态与踩坑 |
+| `docs/PROGRESS.md` | 版本进度与缺口 |
+| `docs/EDA-FINDINGS.md` / `EDA-SETUP.md` | EDA 实测结论、环境搭建 |
+| `dsh-plugin/docs/{DETAIL,API,SECURITY,TROUBLESHOOTING}.md` | 插件契约、安全模型、排错 |
+| `.test-out/PCB工坊-体验测试报告.md` | 2026-12 用户视角测试：P0–P3 问题清单、视觉截图、复现步骤 |
+| `.test-out/sub-*/` | 分模块证据（HTTP 原文、截图、job.json 片段） |
+
+## 维护
+
+
+改动后自检并更新本文，同步头部日期/版本：模块或目录变化、数据流或 Excel 约束变化、
+文档与实际不符、命令/端口/版本变化。只写长期有效的约定，细节留给其他相关文档
+

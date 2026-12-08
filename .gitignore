@@ -12,6 +12,9 @@ projects/*
 tmp/
 *.tmp
 
+# 测试脚手架（截图、playwright 脚本、验收报告；约 60MB，不进仓库）
+.test-out/
+
 # 基准测试的生成结果（只提交输入图 bench/images/）
 bench/out/
 

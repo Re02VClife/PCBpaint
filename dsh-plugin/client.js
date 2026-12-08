@@ -750,6 +750,18 @@ window.__ModuleLoader__.load({
     // 色号库
     // ------------------------------------------------------------------
     function PalettePane({ snapshot, onColorChange, onDelete, onCopy, copied, onAdd, versionText, busy }) {
+      // Hooks 必须在条件返回之前无条件调用
+      const [adding, setAdding] = useState(false)
+      const [draftName, setDraftName] = useState('')
+      const submitAdd = async () => {
+        const name = String(draftName ?? '').trim()
+        if (name === '') return
+        const done = await onAdd(name)
+        if (done) {
+          setAdding(false)
+          setDraftName('')
+        }
+      }
       if (!snapshot) return h('div', { style: C.body }, h('div', { style: C.muted }, '色号库加载中…'))
       const sampled = snapshot.palettes.filter((p) => p.source === 'card')
       const custom = snapshot.palettes.filter((p) => p.source !== 'card')
@@ -760,8 +772,35 @@ window.__ModuleLoader__.load({
             h('span', { key: 'v', style: C.badge }, `revision ${snapshot.revision}`),
             versionText ? h('span', { key: 's', style: { ...C.muted, color: TONE.success, display: 'inline-flex', alignItems: 'center', gap: 3 } }, [h(Icon, { key: 'c', name: 'check', size: 10 }), versionText]) : null,
             h('span', { key: 'f', style: { flex: 1 } }),
-            h('button', { key: 'a', type: 'button', style: C.button, onClick: onAdd, disabled: busy }, [h(Icon, { key: 'i', name: 'plus', size: 11 }), '新增']),
+            h('button', {
+              key: 'a', type: 'button', style: C.button, disabled: busy,
+              onClick: () => { setAdding((prev) => !prev); setDraftName('') },
+            }, [h(Icon, { key: 'i', name: 'plus', size: 11 }), '新增']),
           ]),
+          // 新增色系的内联输入（不用 window.prompt：Electron 里 prompt() 不弹窗、直接返回 null）
+          adding ? h('div', { key: 'add-row', style: { ...C.row, flexWrap: 'wrap', gap: 5 } }, [
+            h('input', {
+              key: 'n',
+              style: { ...C.input, flex: 1, minWidth: 130 },
+              value: draftName,
+              placeholder: '新色系名称（会复制第一套色卡的颜色）',
+              autoFocus: true,
+              onChange: (e) => setDraftName(e.target.value),
+              onKeyDown: (e) => {
+                if (e.key === 'Escape') { setAdding(false); setDraftName('') }
+                if (e.key === 'Enter') void submitAdd()
+              },
+            }),
+            h('button', {
+              key: 'ok', type: 'button', style: C.button,
+              disabled: busy || String(draftName).trim() === '',
+              onClick: () => { void submitAdd() },
+            }, [h(Icon, { key: 'i', name: 'check', size: 11 }), '创建']),
+            h('button', {
+              key: 'cancel', type: 'button', style: C.button,
+              onClick: () => { setAdding(false); setDraftName('') },
+            }, '取消'),
+          ]) : null,
           h('div', { key: 'warn', style: C.warnBox }, [
             h(Icon, { key: 'i', name: 'alert', size: 12, style: { marginTop: 1 } }),
             h('span', { key: 't' }, '基准色号为实物样板分光取样，受阻焊批次、覆铜厚度与屏幕校准影响存在色差；改色后立即生效并保存。'),
@@ -884,6 +923,8 @@ window.__ModuleLoader__.load({
       presets, onOpenDir, onSavePreset, onDeletePreset, onRunWith,
       onChooseImage, onOpenImagePicker,
     }) {
+      // 提示词「存为新条目」的内联名称输入（Hooks 要在条件返回之前）
+      const [draftPromptName, setDraftPromptName] = useState('')
       const list = palettes?.palettes ?? []
       const presetList = presets?.presets ?? []
       const promptList = promptLib?.prompts ?? []
@@ -899,9 +940,15 @@ window.__ModuleLoader__.load({
       const displayPrompt = form.prompt && form.prompt !== '' ? form.prompt : prompt
       // 「＋ 存为新提示词」存的是文本框此刻显示的内容（未编辑时就是色系默认值，收藏所见即所得）
       const promptText = displayPrompt
-      // 「覆盖」只回写用户真正编辑过的 form.prompt：未编辑时为空 → 宁可提示也不要把色系默认值
-      // 静默灌回一条已存提示词（那是不可逆的数据覆盖）
-      const overwriteText = form.prompt ?? ''
+      // 「覆盖」用文本框此刻显示的内容（所见即所写）。内容没变时 Panel 会提示「内容没有变化」，
+      // 不做静默写盘；空内容也会被拦住。
+      const overwriteText = promptText
+      const saveNewPrompt = async () => {
+        const name = [...String(draftPromptName ?? '').trim()].slice(0, 80).join('')
+        if (name === '') return
+        const done = await onPromptLibSave({ name, palette: form.palette, text: promptText })
+        if (done !== false) setDraftPromptName('')
+      }
       return h('div', { style: C.bodyGrid }, [
         h('div', { key: 'run', style: { ...C.card, alignSelf: 'start', minWidth: 0 } }, [
           h('div', { key: 'h', style: C.row }, [
@@ -1152,7 +1199,7 @@ window.__ModuleLoader__.load({
                         }, [h(Icon, { key: 'i', name: 'check', size: 10 }), '套用']),
                         h('button', {
                           key: 'over', type: 'button', style: { ...C.button, padding: '3px 6px', fontSize: 9.5 },
-                          title: '用你在文本框里编辑过的内容覆盖这一条（未编辑时不可用）', disabled: promptLibBusy,
+                          title: '用当前文本框的内容覆盖这一条', disabled: promptLibBusy,
                           onClick: () => onPromptLibSave({ id: item.id, name: item.name, palette: item.palette, text: overwriteText }),
                         }, [h(Icon, { key: 'i', name: 'save', size: 10 }), '覆盖']),
                         h('button', {
@@ -1165,16 +1212,29 @@ window.__ModuleLoader__.load({
                   }),
                 ]),
                 h('div', { key: 'f', style: C.modalFoot }, [
-                  h('span', { key: 'm', style: { ...C.muted, fontSize: 9.5, flex: 1 } }, `标签取自当前色系：${form.palette}`),
-                  h('button', {
-                    key: 'add', type: 'button', style: C.button, disabled: promptLibBusy,
-                    title: '把当前提示词文本框的内容存成一条新提示词',
-                    onClick: () => {
-                      const name = window.prompt('新提示词名称', '未命名提示词')
-                      if (!name || String(name).trim() === '') return
-                      onPromptLibSave({ name: String(name).trim(), palette: form.palette, text: promptText })
+                  h('span', { key: 'm', style: { ...C.muted, fontSize: 9.5, width: '100%' } }, `标签取自当前色系：${form.palette}`),
+                  // 内联命名输入：不用 window.prompt —— Electron 渲染进程里 prompt() 不弹窗、
+                  // 直接返回 null，点了会静默无反应（这正是「提示词管理无法写入」的原因）。
+                  h('input', {
+                    key: 'name',
+                    'data-pcb-prompt-name': 'true',
+                    style: { ...C.input, flex: 1, minWidth: 110 },
+                    value: draftPromptName,
+                    placeholder: '给这套提示词起个名字',
+                    onChange: (e) => setDraftPromptName(e.target.value),
+                    onKeyDown: (e) => {
+                      if (e.key !== 'Enter') return
+                      e.preventDefault()
+                      void saveNewPrompt()
                     },
-                  }, [h(Icon, { key: 'i', name: 'plus', size: 11 }), '把当前文本框存为新提示词']),
+                  }),
+                  h('button', {
+                    key: 'add', type: 'button',
+                    style: { ...C.button, flex: 'none' },
+                    disabled: promptLibBusy || String(draftPromptName).trim() === '',
+                    title: '把当前提示词文本框的内容存成一条新提示词',
+                    onClick: () => { void saveNewPrompt() },
+                  }, [h(Icon, { key: 'i', name: 'plus', size: 11 }), '保存为提示词']),
                 ]),
               ]),
             ])
@@ -1631,10 +1691,14 @@ window.__ModuleLoader__.load({
           return
         }
         const defaultName = target.split(/[\\/]/).filter(Boolean).pop() ?? target
-        const typed = window.prompt('预设名称（收藏这个原图目录）', defaultName)
-        if (!typed) return
-        const name = [...String(typed).trim()].slice(0, 60).join('')
-        if (name === '') return
+        // 不用 window.prompt（Electron 渲染进程里 prompt() 不弹窗、直接返回 null）：
+        // 名称直接取目录名，重名时加序号，chip 的 tooltip 里有完整路径可以区分。
+        let name = [...String(defaultName).trim()].slice(0, 60).join('') || '未命名图库'
+        if (list.some((p) => p.name === name)) {
+          let n = 2
+          while (list.some((p) => p.name === `${name} (${n})`)) n += 1
+          name = `${name} (${n})`
+        }
         await writePresets(
           [...list.map((p) => ({ id: p.id, name: p.name, path: p.path })), { name, path: target }],
           `已收藏预设「${name}」`,
@@ -1691,6 +1755,10 @@ window.__ModuleLoader__.load({
           return false
         }
         const existing = id ? list.find((p) => p.id === id) : null
+        if (existing && String(existing.text ?? '') === content) {
+          showAlert('info', '内容没有变化', `「${existing.name}」和文本框里的提示词完全一致，无需覆盖。`)
+          return false
+        }
         const next = existing
           ? list.map((p) => (p.id === existing.id
               ? { ...p, name: entryName, palette: String(palette ?? ''), text: content }
@@ -1820,10 +1888,18 @@ window.__ModuleLoader__.load({
         }
       }, [palettes, refreshPalettes, showAlert])
 
-      const addPalette = useCallback(async () => {
-        if (!palettes) return
-        const name = window.prompt('新色系名称（基于当前第一个色卡复制）', '自拟色系')
-        if (!name) return
+      /**
+       * 新增自拟色系。名称由 PalettePane 的内联输入框传进来 ——
+       * 这里刻意不用 window.prompt：Electron 渲染进程里 prompt() 不弹窗、直接返回 null，
+       * 点了会静默无反应（2026-12-09 实测用户报「提示词管理无法写入」就是这个）。
+       */
+      const addPalette = useCallback(async (rawName) => {
+        if (!palettes) return false
+        const name = [...String(rawName ?? '').trim()].slice(0, 60).join('')
+        if (name === '') {
+          showAlert('warning', '色系名称不能为空', '先在内联输入框里填个名字。')
+          return false
+        }
         const base = palettes.palettes[0]
         const slug = `custom-${Date.now().toString(36)}`
         try {
@@ -1833,8 +1909,10 @@ window.__ModuleLoader__.load({
           })
           setPalettes(next)
           showAlert('success', `已新增自拟色系「${name}」`, '', 3000)
+          return true
         } catch (error) {
           showAlert('error', '新增失败', error.message)
+          return false
         }
       }, [palettes, showAlert])
 

@@ -96,6 +96,103 @@ window.__ModuleLoader__.load({
     }
 
     // ------------------------------------------------------------------
+    // 品牌色对比色（运行时决定品牌色块上的文字用黑还是白）
+    //
+    // 深色主题下 --dsw-alias-brand-primary 解析成近白 #F9FAFB，写死 color:'#fff'
+    // 就是白底白字；这里读实际品牌色算亮度，再决定前景色。
+    // 同一组件内只调一次 useBrandOnColor()（Hooks 规则），Panel 算好后往下传。
+    // ------------------------------------------------------------------
+    const ON_LIGHT = '#111111'
+    const ON_DARK = '#ffffff'
+
+    /** 读主题变量（默认取 :root），拿不到时返回空串。 */
+    function readVar(name, el) {
+      const root = el ?? (typeof document !== 'undefined' ? document.documentElement : null)
+      if (!root || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return ''
+      try {
+        return String(window.getComputedStyle(root).getPropertyValue(name) || '').trim()
+      } catch {
+        return ''
+      }
+    }
+
+    /** 解析 #RGB / #RRGGBB / rgb() / rgba()；解析失败返回 null。 */
+    function parseRgb(value) {
+      const raw = String(value ?? '').trim().toLowerCase()
+      if (!raw) return null
+      const hex = raw.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/)
+      if (hex) {
+        const body = hex[1].length === 3 ? hex[1].split('').map((c) => c + c).join('') : hex[1]
+        return {
+          r: parseInt(body.slice(0, 2), 16),
+          g: parseInt(body.slice(2, 4), 16),
+          b: parseInt(body.slice(4, 6), 16),
+        }
+      }
+      const fn = raw.match(/^rgba?\(([^)]+)\)$/)
+      if (!fn) return null
+      const parts = fn[1].split(/[\s,/]+/).filter(Boolean)
+      if (parts.length < 3) return null
+      const channel = (part) => {
+        const num = part.endsWith('%') ? Number.parseFloat(part) * 2.55 : Number.parseFloat(part)
+        return Number.isFinite(num) ? Math.min(255, Math.max(0, Math.round(num))) : null
+      }
+      const r = channel(parts[0])
+      const g = channel(parts[1])
+      const b = channel(parts[2])
+      return r === null || g === null || b === null ? null : { r, g, b }
+    }
+
+    /** WCAG 相对亮度：sRGB 线性化后 0.2126R + 0.7152G + 0.0722B（0~1）。 */
+    function luminance(rgb) {
+      const lin = (channel) => {
+        const c = channel / 255
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+      }
+      return 0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b)
+    }
+
+    /**
+     * 该底色上应该用哪种前景色：黑/白各算一次 WCAG 对比度，取更高的那个。
+     * 不用经验阈值——两者的分界点就是对比度相等处（相对亮度 ≈ 0.179），
+     * 任何底色都能拿到自己可读性更好的前景色，也不会因为阈值调参在边缘色上翻车。
+     */
+    function onColor(value) {
+      const rgb = parseRgb(value)
+      if (!rgb) return ON_DARK
+      const lum = luminance(rgb)
+      const contrastOnWhite = 1.05 / (lum + 0.05)
+      const contrastOnBlack = (lum + 0.05) / 0.05
+      return contrastOnWhite >= contrastOnBlack ? ON_DARK : ON_LIGHT
+    }
+
+    /** 品牌色之上的前景色；跟随主题 class / style / data-theme 与系统配色变化重算。 */
+    function useBrandOnColor() {
+      const [on, setOn] = useState(() => onColor(readVar('--dsw-alias-brand-primary')))
+      useEffect(() => {
+        const compute = () => setOn(onColor(readVar('--dsw-alias-brand-primary')))
+        compute()
+        const root = typeof document !== 'undefined' ? document.documentElement : null
+        const observer = root && typeof MutationObserver !== 'undefined' ? new MutationObserver(compute) : null
+        observer?.observe(root, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] })
+        const mq = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+          ? window.matchMedia('(prefers-color-scheme: dark)')
+          : null
+        if (mq) {
+          if (typeof mq.addEventListener === 'function') mq.addEventListener('change', compute)
+          else if (typeof mq.addListener === 'function') mq.addListener(compute)
+        }
+        return () => {
+          observer?.disconnect()
+          if (!mq) return
+          if (typeof mq.removeEventListener === 'function') mq.removeEventListener('change', compute)
+          else if (typeof mq.removeListener === 'function') mq.removeListener(compute)
+        }
+      }, [])
+      return on
+    }
+
+    // ------------------------------------------------------------------
     // 样式
     // ------------------------------------------------------------------
     const surface = 'var(--dsw-alias-bg-layer-2)'
@@ -145,7 +242,8 @@ window.__ModuleLoader__.load({
         padding: '6px 2px', fontSize: 11, borderBottom: '2px solid transparent',
       },
       tabActive: { color: 'var(--dsw-alias-brand-primary)', borderBottomColor: 'var(--dsw-alias-brand-primary)', fontWeight: 600 },
-      body: { flex: 1, overflow: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 10 },
+      // position:'relative' 让图库筛选栏的 position:'sticky' 有稳定的包含块
+      body: { flex: 1, overflow: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 10, position: 'relative' },
       card: { border: `1px solid ${border}`, background: surface, borderRadius: 10, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 },
       sectionTitle: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700 },
       label: { fontSize: 10.5, color: muted, marginBottom: 3, display: 'block' },
@@ -161,11 +259,12 @@ window.__ModuleLoader__.load({
         border: `1px solid ${border}`, background: surface, color: text, borderRadius: 7,
         padding: '5px 9px', fontSize: 11, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4,
       },
-      primary: {
-        border: 'none', background: 'var(--dsw-alias-brand-primary)', color: '#fff', borderRadius: 8,
+      // 品牌色实心块：文字颜色运行时按品牌色亮度给（深色主题品牌色是近白 → 黑字）
+      primary: (on = ON_DARK) => ({
+        border: 'none', background: 'var(--dsw-alias-brand-primary)', color: on, borderRadius: 8,
         padding: '8px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
         display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-      },
+      }),
       primaryDisabled: { background: 'var(--dsw-alias-interactive-bg-hover)', color: faint, cursor: 'not-allowed' },
       dangerBtn: {
         border: `1px solid color-mix(in srgb, ${TONE.error} 40%, transparent)`,
@@ -177,6 +276,9 @@ window.__ModuleLoader__.load({
       row: { display: 'flex', alignItems: 'center', gap: 6 },
       col: { display: 'flex', flexDirection: 'column', gap: 6 },
       grid2: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 },
+      // 色号库卡片网格：auto-fill 让窄侧栏 1 列、宽窗口自动多列；
+      // min(230px, 100%) 兜住「栏比卡片最小宽还窄」的情况，避免横向溢出
+      cardGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(230px, 100%), 1fr))', gap: 10, alignItems: 'start' },
       warnBox: {
         border: `1px solid color-mix(in srgb, ${TONE.warn} 35%, transparent)`,
         background: `color-mix(in srgb, ${TONE.warn} 10%, transparent)`, color: TONE.warn,
@@ -204,7 +306,11 @@ window.__ModuleLoader__.load({
       swatch: { position: 'relative', width: 22, height: 22, borderRadius: 5, overflow: 'hidden', border: '1px solid rgba(0,0,0,.25)', flex: 'none', cursor: 'pointer' },
       hexInput: { width: 68, textAlign: 'center', fontSize: 10, fontFamily: 'monospace', padding: '3px 4px', borderRadius: 5, border: `1px solid ${border}`, background: surface, color: text, outline: 'none' },
       thumbCard: { border: `1px solid ${border}`, background: surface, borderRadius: 9, overflow: 'hidden', cursor: 'pointer', display: 'flex', flexDirection: 'column' },
-      thumb: { width: '100%', aspectRatio: '1 / 1', objectFit: 'cover', display: 'block', background: base },
+      // 预览图跟随原图纵横比完整展示（不裁切）；maxHeight 防止超长竖图把一屏顶满
+      thumb: { width: '100%', height: 'auto', maxHeight: '62vh', objectFit: 'contain', display: 'block', background: base },
+      // 图库网格：原图/生成图每格 ≥180px，成品 4 件套每格 ≥150px，都是 auto-fill 自动加列
+      thumbGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(180px, 100%), 1fr))', gap: 8, alignItems: 'start' },
+      groupGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(150px, 100%), 1fr))', gap: 8, alignItems: 'start' },
       thumbFoot: { padding: '5px 6px', display: 'flex', flexDirection: 'column', gap: 2 },
       lightbox: { position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 10, padding: 20 },
       lightboxImg: { maxWidth: '92vw', maxHeight: '78vh', objectFit: 'contain', borderRadius: 8, background: '#000' },
@@ -217,6 +323,20 @@ window.__ModuleLoader__.load({
         background: `color-mix(in srgb, ${TONE[tone]} 12%, transparent)`, color: TONE[tone],
         borderRadius: 8, padding: '6px 8px', display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: 10.5, lineHeight: 1.5,
       }),
+    }
+
+    // 布局面派生样式（要复用 C.card / C.body 的既有键，所以放在 C 定义之后）
+    // 图库筛选栏吸顶：父容器 C.body 已 overflow:auto + position:relative，sticky 直接生效；
+    // 背景必须用不透明 surface，否则滚动内容会从卡片底下透出来
+    C.galleryBar = {
+      ...C.card, position: 'sticky', top: 0, zIndex: 5, background: surface, flexShrink: 0,
+      boxShadow: `0 1px 0 ${border}`,
+    }
+    // 表单分栏：三张卡按宽度 1→2→3 列；min(320px,100%) 让 320px 窄侧栏仍是单列且不横向溢出
+    C.bodyGrid = {
+      ...C.body, display: 'grid',
+      gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))',
+      alignItems: 'start', gap: 10,
     }
 
     // ------------------------------------------------------------------
@@ -347,6 +467,8 @@ window.__ModuleLoader__.load({
       return h('div', {
         style: {
           ...C.card,
+          // grid 子项：不要被拉高对齐、也不要撑破列宽
+          minWidth: 0, alignSelf: 'start',
           borderColor: sampled ? border : `color-mix(in srgb, #8B5CF6 35%, ${border})`,
         },
       }, [
@@ -471,7 +593,7 @@ window.__ModuleLoader__.load({
           h('span', { key: 't', style: { fontWeight: 700, color: text } }, '实物取样色卡'),
           h('span', { key: 'c', style: C.badge }, `${sampled.length} 套`),
         ]),
-        ...sampled.map((p) => h(PaletteCard, { key: p.slug, palette: p, onColorChange, onDelete, onCopy, copied })),
+        h('div', { key: 'grid-sampled', style: C.cardGrid }, sampled.map((p) => h(PaletteCard, { key: p.slug, palette: p, onColorChange, onDelete, onCopy, copied }))),
         h('div', { key: 'sec2', style: { ...C.muted, display: 'flex', alignItems: 'center', gap: 5, marginTop: 2 } }, [
           h('span', { key: 'bar', style: { width: 3, height: 12, borderRadius: 2, background: '#8B5CF6' } }),
           h('span', { key: 't', style: { fontWeight: 700, color: text } }, '自拟色系'),
@@ -482,7 +604,7 @@ window.__ModuleLoader__.load({
               h(Icon, { key: 'i', name: 'sparkles', size: 20, style: { color: '#8B5CF6' } }),
               h('div', { key: 't', style: { ...C.muted, textAlign: 'center' } }, '暂无自拟色系。点「新增」基于现有色卡创建。'),
             ])
-          : custom.map((p) => h(PaletteCard, { key: p.slug, palette: p, onColorChange, onDelete, onCopy, copied })),
+          : h('div', { key: 'grid-custom', style: C.cardGrid }, custom.map((p) => h(PaletteCard, { key: p.slug, palette: p, onColorChange, onDelete, onCopy, copied }))),
       ])
     }
 
@@ -492,7 +614,7 @@ window.__ModuleLoader__.load({
     function ParamsPane({
       form, setForm, palettes, prompt, promptBusy, promptState,
       onLoadPrompt, onResetPrompt, onRun, runBusy, runError, activeJob,
-      workflows, workflowId, setWorkflowId, onOpenComfy,
+      workflows, workflowId, setWorkflowId, onOpenComfy, brandOn = ON_DARK,
     }) {
       const list = palettes?.palettes ?? []
       const paletteOptions = list.map((p) => ({
@@ -505,19 +627,19 @@ window.__ModuleLoader__.load({
       const canRun = !running && !runBusy && wf?.valid !== false
       const runLabel = runBusy ? '启动中…' : running ? '当前已有任务运行中…' : wf?.valid === false ? '工作流映射无效（无法启动）' : form.mode === 'batch' ? `启动批量生成（共 ${form.count} 张）` : '启动单张生成'
       const displayPrompt = form.prompt && form.prompt !== '' ? form.prompt : prompt
-      return h('div', { style: C.body }, [
-        h('div', { key: 'run', style: C.card }, [
+      return h('div', { style: C.bodyGrid }, [
+        h('div', { key: 'run', style: { ...C.card, alignSelf: 'start', minWidth: 0 } }, [
           h('div', { key: 'h', style: C.row }, [
             h(SectionTitle, { key: 't', icon: 'sliders' }, '运行参数'),
             h('div', { key: 'm', style: { display: 'flex', padding: 2, borderRadius: 7, border: `1px solid ${border}`, background: base } }, [
               h('button', {
                 key: 'b', type: 'button',
-                style: { ...C.tab, flex: 'none', padding: '3px 8px', borderBottom: 'none', borderRadius: 5, ...(form.mode === 'batch' ? { background: 'var(--dsw-alias-brand-primary)', color: '#fff' } : {}) },
+                style: { ...C.tab, flex: 'none', padding: '3px 8px', borderBottom: 'none', borderRadius: 5, ...(form.mode === 'batch' ? { background: 'var(--dsw-alias-brand-primary)', color: brandOn } : {}) },
                 onClick: () => setForm({ ...form, mode: 'batch' }),
               }, '批量'),
               h('button', {
                 key: 's', type: 'button',
-                style: { ...C.tab, flex: 'none', padding: '3px 8px', borderBottom: 'none', borderRadius: 5, ...(form.mode === 'one' ? { background: 'var(--dsw-alias-brand-primary)', color: '#fff' } : {}) },
+                style: { ...C.tab, flex: 'none', padding: '3px 8px', borderBottom: 'none', borderRadius: 5, ...(form.mode === 'one' ? { background: 'var(--dsw-alias-brand-primary)', color: brandOn } : {}) },
                 onClick: () => setForm({ ...form, mode: 'one' }),
               }, '单张'),
             ]),
@@ -568,16 +690,16 @@ window.__ModuleLoader__.load({
               style: { width: 34, height: 18, borderRadius: 9, border: 'none', cursor: 'pointer', padding: 2, background: form.reuse ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-interactive-bg-hover)' },
               onClick: () => setForm({ ...form, reuse: !form.reuse }),
             }, h('div', {
-              key: 'k', style: { width: 14, height: 14, borderRadius: 7, background: '#fff', transition: 'transform .2s', transform: form.reuse ? 'translateX(16px)' : 'translateX(0)' },
+              key: 'k', style: { width: 14, height: 14, borderRadius: 7, background: brandOn, transition: 'transform .2s', transform: form.reuse ? 'translateX(16px)' : 'translateX(0)' },
             })),
           ]),
           runError ? h('div', { key: 'err', style: C.errorBox }, [h(Icon, { key: 'i', name: 'alert', size: 12 }), h('span', { key: 't' }, runError)]) : null,
           h('button', {
-            key: 'go', type: 'button', style: { ...C.primary, ...(canRun ? {} : C.primaryDisabled) },
+            key: 'go', type: 'button', style: { ...C.primary(brandOn), ...(canRun ? {} : C.primaryDisabled) },
             disabled: !canRun, onClick: onRun,
           }, [h(Icon, { key: 'i', name: 'play', size: 13 }), runLabel]),
         ]),
-        h('div', { key: 'prompt', style: C.card }, [
+        h('div', { key: 'prompt', style: { ...C.card, alignSelf: 'start', minWidth: 0 } }, [
           h('div', { key: 'h', style: C.row }, [
             h(SectionTitle, { key: 't', icon: 'sparkles' }, '提示词配置'),
             selected ? h('span', {
@@ -599,7 +721,7 @@ window.__ModuleLoader__.load({
             h('span', { key: 's', style: { fontFamily: 'monospace' } }, promptState),
           ]),
         ]),
-        h('div', { key: 'wf', style: C.card }, [
+        h('div', { key: 'wf', style: { ...C.card, alignSelf: 'start', minWidth: 0 } }, [
           h('div', { key: 'h', style: C.row }, [
             h(SectionTitle, { key: 't', icon: 'layers' }, 'ComfyUI 工作流'),
             h('button', { key: 'o', type: 'button', style: { ...C.button, padding: '3px 6px', fontSize: 9.5 }, onClick: onOpenComfy }, [h('span', { key: 's' }, '打开'), h(Icon, { key: 'i', name: 'external', size: 10 })]),
@@ -645,7 +767,7 @@ window.__ModuleLoader__.load({
       const filteredItems = items
       const isEmpty = kind === 'final' ? filteredGroups.length === 0 : filteredItems.length === 0
       return h('div', { style: C.body }, [
-        h('div', { key: 'filter', style: C.card }, [
+        h('div', { key: 'filter', style: C.galleryBar }, [
           h('div', { key: 'cats', style: { display: 'flex', gap: 4 } }, [
             [['source', '原图'], ['generated', '生成图'], ['final', '成品']].map(([value, label]) => h('button', {
               key: value, type: 'button',
@@ -677,7 +799,7 @@ window.__ModuleLoader__.load({
                 h('span', { key: 'n', style: { ...C.mono, flex: 1, whiteSpace: 'normal', wordBreak: 'break-all' } }, group.name),
                 h('span', { key: 'c', style: C.badge }, '4 件套'),
               ]),
-              h('div', { key: 'g', style: C.grid2 }, group.files.map((file) => h('button', {
+              h('div', { key: 'g', style: C.groupGrid }, group.files.map((file) => h('button', {
                 key: file.path, type: 'button',
                 style: { border: `1px solid ${border}`, borderRadius: 7, overflow: 'hidden', padding: 0, cursor: 'pointer', background: base },
                 onClick: () => onOpen({ files: group.files, index: group.files.indexOf(file), title: group.name }),
@@ -686,7 +808,7 @@ window.__ModuleLoader__.load({
                 h('div', { key: 'l', style: { padding: '2px 5px', fontSize: 9, color: muted, textAlign: 'center' } }, file.name.replace(/^\d+_/, '').replace(/\.png$/, '')),
               ]))),
             ]))
-          : h('div', { key: 'grid', style: C.grid2 }, filteredItems.map((file) => h('button', {
+          : h('div', { key: 'grid', style: C.thumbGrid }, filteredItems.map((file) => h('button', {
               key: file.path, type: 'button', style: C.thumbCard,
               onClick: () => onOpen({ files: [{ path: file.path, name: file.name }], index: 0, title: file.name }),
             }, [
@@ -789,6 +911,8 @@ window.__ModuleLoader__.load({
     // 主面板
     // ------------------------------------------------------------------
     function Panel() {
+      // 品牌色前景色只在这里算一次，需要的地方通过 props 往下传（避免多个 hook 各自监听）
+      const brandOn = useBrandOnColor()
       const [pane, setPane] = useState('palettes')
       const [health, setHealth] = useState(null)
       const [palettes, setPalettes] = useState(null)
@@ -1041,7 +1165,7 @@ window.__ModuleLoader__.load({
               style: {
                 fontSize: 8.5, padding: '0 4px', borderRadius: 999, fontFamily: 'monospace',
                 background: badge === '运行中' ? TONE.brand : 'var(--dsw-alias-interactive-bg-hover)',
-                color: badge === '运行中' ? '#fff' : faint,
+                color: badge === '运行中' ? brandOn : faint,
               },
             }, badge) : null,
           ])
@@ -1056,6 +1180,7 @@ window.__ModuleLoader__.load({
           onResetPrompt: () => { setForm((prev) => ({ ...prev, prompt: '' })); void loadPrompt(form.palette) },
           onRun: run, runBusy, runError, activeJob,
           workflows, workflowId, setWorkflowId,
+          brandOn,
           onOpenComfy: () => window.open('http://127.0.0.1:8188', '_blank', 'noopener'),
         }) : null,
         pane === 'gallery' ? h(GalleryPane, {

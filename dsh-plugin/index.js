@@ -12,9 +12,12 @@ import { fileURLToPath } from 'node:url'
 import { resolveConfig } from './lib/config.js'
 import { PythonRunner } from './lib/runtime/python-runner.js'
 import { ComfyService } from './lib/services/comfy-service.js'
+import { FsService } from './lib/services/fs-service.js'
 import { GalleryService } from './lib/services/gallery-service.js'
 import { JobService } from './lib/services/job-service.js'
 import { PaletteService } from './lib/services/palette-service.js'
+import { PresetService } from './lib/services/preset-service.js'
+import { PromptLibraryService } from './lib/services/prompt-library-service.js'
 import { PromptService } from './lib/services/prompt-service.js'
 import { WorkflowService } from './lib/services/workflow-service.js'
 import { PathGuard } from './lib/security/path-guard.js'
@@ -34,8 +37,12 @@ export function apply(ctx, rawConfig) {
     token: randomBytes(18).toString('hex'),
     clientProbe: null,
     paths,
+    fs: new FsService({ paths, logger: ctx.logger }),
     palette: new PaletteService(config),
     prompt: new PromptService(config),
+    // 用户自存的多套提示词 / 预设图库（与跑 Python 取默认值的 prompt 无关）
+    promptLibrary: new PromptLibraryService(config),
+    presets: new PresetService(config),
     workflow: new WorkflowService(config),
     gallery: new GalleryService({ config, paths }),
     comfy: new ComfyService(config),

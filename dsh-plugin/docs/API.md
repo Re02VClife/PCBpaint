@@ -2,7 +2,7 @@
 
 所有响应是 `{ ok: true, value }` 或 `{ ok: false, error: { code, message } }`。
 
-写请求（`PUT /pcb/palettes`、`POST /pcb/run`、`POST /pcb/jobs/:id/cancel`）必须带：
+写请求（`PUT /pcb/palettes`、`PUT /pcb/prompts`、`PUT /pcb/presets`、`POST /pcb/open`、`POST /pcb/run`、`DELETE /pcb/jobs/:id`、`POST /pcb/jobs/:id/cancel`）必须带：
 
 - `X-PCB-Token: <health.token>`（先 `GET /pcb/health`）
 - `Content-Type: application/json`
@@ -16,13 +16,19 @@
 | GET | `/pcb/palettes` | 色号库快照 |
 | PUT | `/pcb/palettes` | `{slug, field, value, expectedRevision}` 或 `{palettes, expectedRevision}` |
 | GET | `/pcb/prompt?palette=blue` | 默认提示词 |
+| GET | `/pcb/prompts` | 提示词库快照 `{revision, updatedAt, prompts}` |
+| PUT | `/pcb/prompts` | `{prompts, expectedRevision}` 整体替换 |
+| GET | `/pcb/presets` | 预设图库 `{revision, presets}`（每条带 `exists`） |
+| PUT | `/pcb/presets` | `{presets, expectedRevision}` 整体替换（允许空数组 = 清空） |
 | GET | `/pcb/workflows` | 工作流白名单节点 + 映射校验 |
 | GET | `/pcb/gallery?kind=source\|generated\|final` | 图库索引 |
 | GET | `/pcb/comfy` | ComfyUI 探活 |
 | GET | `/pcb/file?path=...` | 图片字节（仅允许根目录内图片扩展名） |
+| POST | `/pcb/open` | 在资源管理器中打开/选中 `{path, select}` |
 | POST | `/pcb/run` | 创建任务，返回 `{jobId, status, outDir}` |
 | GET | `/pcb/jobs` | 最近任务 |
 | GET | `/pcb/jobs/:id` | 单任务 + 日志尾部 |
+| DELETE | `/pcb/jobs/:id?purge=1` | 删除任务记录，`purge` 为真时连产物目录 |
 | POST | `/pcb/jobs/:id/cancel` | 取消 |
 
 ## `POST /pcb/run` 参数
@@ -44,6 +50,49 @@
 }
 ```
 
+## `PUT /pcb/prompts` 参数
+
+```json
+{
+  "expectedRevision": 1,
+  "prompts": [
+    {
+      "id": "p-m0abc1",         // ^[A-Za-z0-9_-]{1,64}$，唯一
+      "name": "蓝板·赛博夜景",   // 非空，≤80 字符
+      "palette": "blue",        // '' = 不绑色系；否则 ^[a-z0-9][a-z0-9_-]*$
+      "text": "……"              // 非空，≤20000 字符
+    }
+  ]
+}
+```
+
+- 整体替换（新增/改名/删除都走它），空数组合法（= 清空）。
+- `created_at` / `updated_at` 由服务端维护，回传的 `created_at` 会沿用。
+- `expectedRevision` 与当前 `revision` 不符 → 409 `revision_conflict`；无文件时首次 GET 建库并落盘 `revision=1`。
+
+## `PUT /pcb/presets` 参数
+
+```json
+{
+  "expectedRevision": 0,
+  "presets": [{ "id": "d-m0abcxyz", "name": "立创参考图", "path": "D:\\Pictures\\二" }]
+}
+```
+
+- `path` 必须是绝对路径（≤260 字符）；`name` 非空 ≤60 字符；`id` 可省略，服务端生成 `d-<base36 时间><随机 3 位>`。
+- `expectedRevision` 从 0 起，无文件时任何 `expectedRevision: 0` 都通过；不符 → 409 `revision_conflict`。
+- 返回的每条带 `exists`（`stat` 探测，离线盘 / 已删目录为 `false`）。
+
+## `POST /pcb/open` 参数
+
+```json
+{ "path": "D:\\Pictures\\二\\job_xxx\\01_x\\00_转换图.png", "select": true }
+```
+
+- 路径过路径守卫（不限定扩展名），不存在 → 404 `not_found`。
+- `select: true` 且目标是文件 → 资源管理器选中该文件；目录或 `select: false` → 直接打开目录。
+- 打开是「发射后不管」：返回 `{opened: true, path, select}` 只表示已发出请求（`select` 是实际是否选中，目录恒为 `false`），explorer 的退出码不参与判定。
+
 ## 工具
 
 - `pcb_palettes`：`action=list|get|set`，`set` 需要 `slug/field/value`，可带 `expectedRevision`。
@@ -51,4 +100,4 @@
 
 ## 错误码
 
-`bad_json` 400、`bad_token` / `bad_origin` / `path_denied` 403、`not_found` 404、`method_not_allowed` 405、`body_too_large` 413、`revision_conflict` 409、`internal` 500。
+`bad_json` / `bad_request` 400、`bad_token` / `bad_origin` / `path_denied` 403、`not_found` 404、`method_not_allowed` 405、`body_too_large` 413、`revision_conflict` / `job_active` 409、`spawn_failed` / `internal` 500。

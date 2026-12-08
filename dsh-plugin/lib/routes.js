@@ -127,6 +127,43 @@ async function dispatch(req, res, services, url, origin) {
     return
   }
 
+  // 用户自存的多套提示词（与上面「取色系默认提示词」是两回事）
+  if (path === '/pcb/prompts') {
+    if (method === 'GET') {
+      ok(res, await services.promptLibrary.read())
+      return
+    }
+    if (method === 'PUT') {
+      assertWrite()
+      const body = await readJsonBody(req, services.config.requestBodyLimitBytes)
+      ok(res, await services.promptLibrary.save({
+        prompts: body.prompts,
+        expectedRevision: body.expectedRevision,
+      }))
+      return
+    }
+    requireMethod(req, res, ['GET', 'PUT'])
+    return
+  }
+
+  if (path === '/pcb/presets') {
+    if (method === 'GET') {
+      ok(res, await services.presets.read())
+      return
+    }
+    if (method === 'PUT') {
+      assertWrite()
+      const body = await readJsonBody(req, services.config.requestBodyLimitBytes)
+      ok(res, await services.presets.save({
+        presets: body.presets,
+        expectedRevision: body.expectedRevision,
+      }))
+      return
+    }
+    requireMethod(req, res, ['GET', 'PUT'])
+    return
+  }
+
   if (path === '/pcb/workflows') {
     if (!requireMethod(req, res, ['GET'])) return
     ok(res, await services.workflow.list())
@@ -156,6 +193,15 @@ async function dispatch(req, res, services, url, origin) {
     return
   }
 
+  if (path === '/pcb/open') {
+    // 在资源管理器中打开/选中；发射后不管，返回值只表示「已发出打开请求」
+    if (!requireMethod(req, res, ['POST'])) return
+    assertWrite()
+    const body = await readJsonBody(req, services.config.requestBodyLimitBytes)
+    ok(res, await services.fs.openInExplorer({ path: body.path, select: body.select === true }))
+    return
+  }
+
   if (path === '/pcb/run') {
     if (!requireMethod(req, res, ['POST'])) return
     assertWrite()
@@ -182,8 +228,16 @@ async function dispatch(req, res, services, url, origin) {
 
   const jobMatch = path.match(/^\/pcb\/jobs\/([^/]+)$/)
   if (jobMatch) {
-    if (!requireMethod(req, res, ['GET'])) return
-    const job = services.jobs.get(decodeURIComponent(jobMatch[1]))
+    if (!requireMethod(req, res, ['GET', 'DELETE'])) return
+    const jobId = decodeURIComponent(jobMatch[1])
+    if (method === 'DELETE') {
+      assertWrite()
+      // ?purge=1|true 表示连产物目录一起删（服务端还会校验 outDir 必须是 outputDir/<id>）
+      const purge = ['1', 'true'].includes(String(url.searchParams.get('purge') ?? '').toLowerCase())
+      ok(res, await services.jobs.remove(jobId, { purge }))
+      return
+    }
+    const job = services.jobs.get(jobId)
     if (!job) throw new HttpError(404, 'not_found', '任务不存在')
     ok(res, { ...jobView(job), logTail: await services.jobs.logTail(job.id, 40) })
     return

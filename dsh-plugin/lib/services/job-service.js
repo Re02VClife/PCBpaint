@@ -1,8 +1,9 @@
 /** JobService：持久化任务、幂等、独立输出目录、取消、重启恢复。 */
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 
+import { HttpError } from '../security/request-validator.js'
 import { appendJsonLine, appendTextLimited, readJson, writeJsonAtomic } from '../storage.js'
 
 const TERMINAL = new Set(['done', 'failed', 'canceled', 'interrupted'])
@@ -389,5 +390,40 @@ export class JobService {
     } catch {
       return job.logTail.slice(-lines)
     }
+  }
+
+  /**
+   * 删除任务记录；purge=true 时连产物目录一起删。
+   * 运行中的任务必须先取消 —— 直接删会让还在跑的进程把记录写回来。
+   */
+  async remove(jobId, { purge = false } = {}) {
+    // jobId 来自 URL / 工具参数，先挡住 ../ 穿越再拼路径
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(String(jobId ?? ''))) {
+      throw new HttpError(400, 'bad_request', `任务 id 非法：${jobId}`)
+    }
+    const job = this.jobs.get(jobId)
+    if (!job) throw new HttpError(404, 'not_found', '任务不存在')
+    if (job.status === 'queued' || job.status === 'running' || job.status === 'cancel_requested') {
+      throw new HttpError(409, 'job_active', '任务仍在运行，先取消再删除')
+    }
+    // 先等挂着的写盘结束，否则删完目录会再被写回来
+    for (const chain of [this.writeChains.get(jobId), this.eventChains.get(jobId)]) {
+      if (chain) await chain.catch(() => {})
+    }
+    // 必须同时从内存里删：/pcb/jobs 读的是 this.jobs，只删目录会留下幽灵记录
+    this.jobs.delete(jobId)
+    this.queue = this.queue.filter((id) => id !== jobId)
+    this.writeChains.delete(jobId)
+    this.eventChains.delete(jobId)
+    await rm(join(this.config.jobsDir, jobId), { recursive: true, force: true })
+
+    let purged = false
+    const productDir = join(this.config.outputDir, jobId)
+    // 只允许删 outputDir/<jobId> 这一层：绝不删 outputDir 本身或更上层
+    if (purge && job.outDir && resolve(job.outDir) === resolve(productDir)) {
+      await rm(resolve(productDir), { recursive: true, force: true })
+      purged = true
+    }
+    return { id: jobId, removed: true, purged }
   }
 }

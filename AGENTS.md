@@ -60,10 +60,10 @@ pcb_paint/
   cli.py                # one / batch / palettes
 
 dsh-plugin/
-  index.js              # 装配 6 个 Service + 注册路由与工具
+  index.js              # 装配 9 个 Service + 注册路由与工具
   client.js             # 右侧栏面板（React.createElement，无构建）
-  lib/routes.js         # /pcb/*（12 条）
-  lib/services/         # palette / job / prompt / workflow / gallery / comfy
+  lib/routes.js         # /pcb/*（17 条）
+  lib/services/         # palette / job / prompt / prompt-library / preset / workflow / gallery / comfy / fs
   lib/security/         # path-guard / request-validator（CSRF + Origin）
   lib/runtime/          # python-runner + event-parser
 
@@ -98,9 +98,13 @@ projects/                # 运行产物，不进 git
 ### 5.1 改 UI 文案 / 样式 / 交互
 - 全部在 `dsh-plugin/client.js`：`C` 是内联样式表，`Panel` 管四个 tab，`TopTask / ParamsPane / GalleryPane / RunsPane` 是分区。
 - 用 DSH 主题变量（`--dsw-alias-*`），不要写死颜色。
-- **深色主题下 `--dsw-alias-brand-primary` 解析为近白 `#F9FAFB`**，只能当文字色，不能当按钮填充色
-  （现有主 CTA 就是这个坑：白底白字，见 §8 坑 1）。
-- 只改 client 不需要重启 DSH：`pnpm run dev:web` 在跑时会 HMR；否则刷新页面即可（Client 插件由 host 重新打包）。
+- **深色主题下 `--dsw-alias-brand-primary` 解析为近白 `#F9FAFB`**：可以当填充色，但前景色必须算，
+  不能写死 `#fff`。现有做法 `C.primary(brandOn)`：`onColor()` 对黑/白各算一次 WCAG 对比度取更高者。
+- ⚠️ **主题变量挂在 `<body>` 上，不是 `:root`**：只读 `document.documentElement` 会拿到空串、
+  静默退回白字（2026-12-09 踩过，看着像"没修好"）。`readVar()` 现在是 body → documentElement 取第一个非空值。
+- 改 `client.js` **刷新页面即可**（host 会重新打包 client bundle）。
+  **改 host 侧（`index.js` / `lib/**`）必须重载插件**才生效：`plugin_manager set_plugin` 把
+  `include:pcb-paint` 置 `enabled:false` 再置 `true`。不用重启 DSH；重载会换 CSRF token，前端自己会重拉 `/pcb/health`。
 
 ### 5.2 加一条 `/pcb/*` 路由或工具
 1. `dsh-plugin/lib/services/<x>-service.js` 写逻辑（抛 `HttpError(status, code, message)`）。
@@ -119,7 +123,10 @@ projects/                # 运行产物，不进 git
 - 不要只改文件不改 revision：UI 的乐观锁会认为没变化。
 
 ### 5.5 改提示词 / 生成参数
-- 色系默认提示词在 `pcb_paint/palette.py`（`prompt` 系列）；UI 的「提示词配置」只是展示与覆盖，**切色系会重载默认值并清空用户输入**（已知缺陷，见报告 P1-7）。
+- 色系默认提示词在 `pcb_paint/palette.py`（`prompt` 系列）；UI 的「提示词配置」展示默认值并可覆盖。
+  **切色系不再清空用户输入**（2026-12-09 修 P1-7）：文本框非空且不等于旧默认值时保留并提示。
+- 用户自存的多套提示词在 `stateDir/prompts.json`（`GET/PUT /pcb/prompts`，带 revision 乐观锁），
+  与「色系默认提示词」是两回事，别混。
 - ComfyUI 工作流与节点映射在 `workflows/`；`/pcb/workflows` 会校验映射，无效时前端禁用启动。
 
 ### 5.6 加测试
@@ -199,8 +206,10 @@ git log --oneline -1 origin/main  # 必须是本次 commit
 
 ## 8. 已知陷阱（血泪，按踩到概率排序）
 
-1. **主 CTA 白底白字**：`C.primary` 用 brand 填充 + 写死 `color:#fff`，深色主题下 1.045:1。
-   见到"按钮像空白条"就是这个，别怀疑渲染。
+1. **别再给品牌色块写死 `color:#fff`**：深色主题 brand 是近白 `#F9FAFB`，写死白字 = 1.045:1 空白条。
+   2026-12-09 起主 CTA 走 `C.primary(brandOn)` 自动算对比色（实测 18.07:1）。
+   新增品牌色块请复用同一个 `brandOn`，并且记住**变量读 `<body>`**——
+   读 `:root` 会拿到空串、静默退回白字，症状和"没修"一模一样。
 2. **批量任务全失败仍记 `done`**：`cmd_batch` 不因单张失败退非零，job 状态是 green「已完成」+ 红条；
    还会被幂等键锁住，修好 ComfyUI 也重跑不了。单张失败则是 `failed`，两者终态不一致。
 3. **CLI 与文件不一致**：`pcb_paint palettes list` 固定 12 套（默认集含 `orange`），文件/UI 是 11 套
@@ -240,8 +249,12 @@ git log --oneline -1 origin/main  # 必须是本次 commit
 
 ### 9.3 `/pcb/*` 路由
 
-`probe` `health` `palettes`(GET/PUT) `prompt` `workflows` `gallery` `comfy` `file`
-`run`(POST) `jobs` `jobs/:id` `jobs/:id/cancel`
+`probe` `health` `palettes`(GET/PUT) `prompt` `prompts`(GET/PUT) `presets`(GET/PUT) `workflows`
+`gallery` `comfy` `file` `open`(POST) `run`(POST) `jobs` `jobs/:id`(GET/DELETE) `jobs/:id/cancel`
+
+> `DELETE /pcb/jobs/:id?purge=1` 是软删记录（可选连产物一起删，服务端只允许删 `outputDir/<id>` 这一层）；
+> 运行中的任务返回 409 `job_active`。`POST /pcb/open` 调资源管理器打开/选中，
+> 文件一律只「选中」不「执行」，且刻意不套 `allowRoots`（预设图库是任意本地目录）。
 
 ### 9.4 落盘结构
 
@@ -270,6 +283,10 @@ stateDir/jobs/<job_id>/   job.json  events.jsonl  stdout.log  stderr.log
 
 | commit | 内容 |
 |---|---|
+| `ea02e81` | 插件后端：提示词库 `prompts.json`、预设图库 `presets.json`、`POST /pcb/open`（资源管理器打开/选中，文件只选中不执行）、`DELETE /pcb/jobs/:id?purge=1`（软删 + 产物逐级校验）；契约 `docs/UI-OPT-CONTRACT.md` |
+| `26381b2` | UI 布局：色卡 `auto-fill` 多列（230~470px）、主按钮自动对比色、图库缩略图 `contain` + 筛选栏 `sticky`、生成参数 `auto-fit` 分栏 |
+| `5ce434f` | UI 功能：提示词管理弹层（全局一库 + 可选色系标签）、图库「打开位置」、任务增删、原图目录预设 chip + 打开文件夹；顺手修 P1-7 切色系清空提示词 |
+| `76e329b` | 修自动对比色读错变量宿主（`<body>` 而非 `:root`）：主按钮 1.05 → 18.07 |
 | `5785948` | 分层 PNG 改 RGBA 透明底（`write_layer` 加 `background`）、`contact_sheet` 按色系垫底、色号库删 `orange`（revision 5）、测试补透明底断言、README/SKILL 同步 |
 | `dab3883` | `AGENTS.md` 维护指南（含 §7 交付纪律）+ `.gitignore` 加 `.test-out/` |
 
@@ -283,6 +300,7 @@ stateDir/jobs/<job_id>/   job.json  events.jsonl  stdout.log  stderr.log
 | 文档 | 内容 |
 |---|---|
 | `docs/CONTRACT.md` | 模块契约与不变量（改行为先读） |
+| `docs/UI-OPT-CONTRACT.md` | 2026-12 UI 优化轮次契约：5 条新路由的字段/校验、前端 props 名、7 项需求的归属与取舍 |
 | `docs/HANDOFF.md` | 交接：当前真实状态与踩坑 |
 | `docs/PROGRESS.md` | 版本进度与缺口 |
 | `docs/EDA-FINDINGS.md` / `EDA-SETUP.md` | EDA 实测结论、环境搭建 |

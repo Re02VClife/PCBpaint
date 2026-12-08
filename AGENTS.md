@@ -238,8 +238,17 @@ git log --oneline -1 origin/main  # 必须是本次 commit
 10. **`projects/` 不进 git**：`.gitignore` 里是 `projects/*`。不要 `git add -f` 产物；要归档就打包到 `docs/` 或发布页。
 11. **写文件用 read/write 工具**，不要 `Set-Content` 改 `config.yaml` / `pcb_colors.json`（CRLF + 编码会炸）。
     Git 警告 `LF will be replaced by CRLF` 是仓库既有状态，不要顺手批量转换换行符。
-12. **`.test-out/` 已进 .gitignore**（约 60 MB 截图与测试脚手架）：`git add -A` 前仍要 `git status --short` 扫一眼，
+12. **`window.prompt()` 在 DSH Desktop 里不弹窗，直接返回 `null`**：Electron 不实现 prompt 的 UI，
+    DSH 的 `main.js` / `preload-app.cjs` 也没有重写它。所以 `if (!name) return` 会**静默退出**，
+    表现为"按钮点了没反应"（2026-12-09 用户报「提示词管理无法写入」就是这个）。
+    **取名一律用内联输入框**（提示词弹层底部、色系「新增」展开行都是这么做的）。
+    `alert` / `confirm` 在 Electron 里有原生实现，但本插件也刻意不用：任务删除用行内确认条，不用 confirm。
+    ⚠️ 这个坑**在浏览器里测不出来**（Edge/Chromium 有 prompt），验收必须注入
+    `window.prompt = () => null` 模拟 Electron，见 `.test-out/qa_electron_write.py`。
+13. **`.test-out/` 已进 .gitignore**（约 60 MB 截图与测试脚手架）：`git add -A` 前仍要 `git status --short` 扫一眼，
     新增类似产物目录时同步补 `.gitignore`，否则一次 `add -A` 就会把它们推上 GitHub。
+    另：跑 e2e 会真实读写 `palettes/pcb_colors.json` / `prompts.json` / `presets.json`，
+    收尾要还原（色号库是 git 跟踪文件，`git checkout -- palettes/pcb_colors.json` 即可复位 revision）。
 
 ---
 
@@ -295,6 +304,7 @@ stateDir/presets.json     收藏的固定图库目录
 
 | commit | 内容 |
 |---|---|
+| `cd344b6` | 修提示词/预设/色系「写入无反应」：`window.prompt` 在 Electron 里返回 null，三处全改内联输入；「覆盖」改用文本框当前内容 |
 | `734692c` | 单张图片来源：拖入 / 粘贴 / 选文件 / 从图库选；Desktop 走 `__DSH_HOST_PATHS__.pathFor` 零副本，浏览器与剪贴板截图兜底 `POST /pcb/import` |
 | `ea02e81` | 插件后端：提示词库 `prompts.json`、预设图库 `presets.json`、`POST /pcb/open`（资源管理器打开/选中，文件只选中不执行）、`DELETE /pcb/jobs/:id?purge=1`（软删 + 产物逐级校验）；契约 `docs/UI-OPT-CONTRACT.md` |
 | `26381b2` | UI 布局：色卡 `auto-fill` 多列（230~470px）、主按钮自动对比色、图库缩略图 `contain` + 筛选栏 `sticky`、生成参数 `auto-fit` 分栏 |

@@ -49,6 +49,26 @@ export async function readJsonBody(req, limitBytes = 1_048_576) {
   }
 }
 
+/**
+ * 读原始二进制请求体（图片导入用），超过上限直接 413。
+ * 与 readJsonBody 并列：这里不解析 JSON，只保证拿到完整 Buffer。
+ * @param {import('node:http').IncomingMessage} req
+ * @param {number} limitBytes
+ * @returns {Promise<Buffer>}
+ */
+export async function readRawBody(req, limitBytes = 20 * 1024 * 1024) {
+  const declared = Number(req.headers['content-length'] ?? 0)
+  if (declared > limitBytes) throw new HttpError(413, 'too_large', '请求体超过上限')
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > limitBytes) throw new HttpError(413, 'too_large', '请求体超过上限')
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks)
+}
+
 /** 只允许列出的方法，其余 405。 */
 export function requireMethod(req, res, allowed) {
   if (allowed.includes(req.method)) return true

@@ -2,10 +2,10 @@
 
 所有响应是 `{ ok: true, value }` 或 `{ ok: false, error: { code, message } }`。
 
-写请求（`PUT /pcb/palettes`、`PUT /pcb/prompts`、`PUT /pcb/presets`、`POST /pcb/open`、`POST /pcb/run`、`DELETE /pcb/jobs/:id`、`POST /pcb/jobs/:id/cancel`）必须带：
+写请求（`PUT /pcb/palettes`、`PUT /pcb/prompts`、`PUT /pcb/presets`、`POST /pcb/open`、`POST /pcb/import`、`POST /pcb/run`、`DELETE /pcb/jobs/:id`、`POST /pcb/jobs/:id/cancel`）必须带：
 
 - `X-PCB-Token: <health.token>`（先 `GET /pcb/health`）
-- `Content-Type: application/json`
+- `Content-Type: application/json`（`POST /pcb/import` 例外：图片的真实 MIME）
 - 若浏览器带 `Origin`，必须等于本机 webServer origin。
 
 ## 路由
@@ -25,6 +25,7 @@
 | GET | `/pcb/comfy` | ComfyUI 探活 |
 | GET | `/pcb/file?path=...` | 图片字节（仅允许根目录内图片扩展名） |
 | POST | `/pcb/open` | 在资源管理器中打开/选中 `{path, select}` |
+| POST | `/pcb/import` | 上传图片二进制，落盘到 `stateDir/imports/`，返回绝对路径 |
 | POST | `/pcb/run` | 创建任务，返回 `{jobId, status, outDir}` |
 | GET | `/pcb/jobs` | 最近任务 |
 | GET | `/pcb/jobs/:id` | 单任务 + 日志尾部 |
@@ -82,6 +83,23 @@
 - `path` 必须是绝对路径（≤260 字符）；`name` 非空 ≤60 字符；`id` 可省略，服务端生成 `d-<base36 时间><随机 3 位>`。
 - `expectedRevision` 从 0 起，无文件时任何 `expectedRevision: 0` 都通过；不符 → 409 `revision_conflict`。
 - 返回的每条带 `exists`（`stat` 探测，离线盘 / 已删目录为 `false`）。
+
+## `POST /pcb/import` 参数
+
+无 JSON body，**body 直接是图片二进制**：
+
+```
+POST /pcb/import
+Content-Type: image/png
+X-PCB-Token: <token>
+X-PCB-Filename: <encodeURIComponent(原文件名)>   # 可选
+<bytes>
+```
+
+- 返回 `{ path, name, size }`，`path` 是落在 `stateDir/imports/<时间戳>_<安全文件名>` 的**绝对路径**，可直接当作 `POST /pcb/run` 的 `image`。
+- 上限 20MB（超过 → 413 `too_large`）；空 body → 400；无 token → 403。
+- 文件名只保留基名并清掉 Windows 非法字符，扩展名强制白名单（不在白名单内则按 `Content-Type` 回退，缺省 `.png`）；**永不覆盖**已有文件。
+- 用途：桌面版会先用 `window.__DSH_HOST_PATHS__.pathFor(file)` 取原路径（零副本），只有浏览器形态 / 剪贴板截图这类拿不到本地路径的情况才走这里复制一份。
 
 ## `POST /pcb/open` 参数
 

@@ -14,6 +14,7 @@ import { PythonRunner } from './lib/runtime/python-runner.js'
 import { ComfyService } from './lib/services/comfy-service.js'
 import { FsService } from './lib/services/fs-service.js'
 import { GalleryService } from './lib/services/gallery-service.js'
+import { ImportService } from './lib/services/import-service.js'
 import { JobService } from './lib/services/job-service.js'
 import { PaletteService } from './lib/services/palette-service.js'
 import { PresetService } from './lib/services/preset-service.js'
@@ -45,6 +46,7 @@ export function apply(ctx, rawConfig) {
     presets: new PresetService(config),
     workflow: new WorkflowService(config),
     gallery: new GalleryService({ config, paths }),
+    imports: new ImportService(config),
     comfy: new ComfyService(config),
     jobs: new JobService({ config, runner: new PythonRunner(config), logger: ctx.logger }),
   }

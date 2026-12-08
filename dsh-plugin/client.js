@@ -393,6 +393,38 @@ window.__ModuleLoader__.load({
         background: `color-mix(in srgb, ${TONE.error} 8%, transparent)`,
         borderRadius: 7, padding: '5px 7px',
       },
+      // ---- 图片取得方式（拖入 / 粘贴 / 选文件 / 从图库选）----
+      // 拖拽中的整面板遮罩：告诉用户「松手就导入」，同时挡住误落到输入框
+      dropOverlay: {
+        position: 'absolute', inset: 0, zIndex: 30, pointerEvents: 'none',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8,
+        background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, rgba(0,0,0,.35))',
+        border: '2px dashed var(--dsw-alias-brand-primary)', borderRadius: 10, margin: 6,
+        color: text, fontSize: 12, fontWeight: 600,
+      },
+      // 单张模式的已选图片预览：缩略图 + 文件名，图裂了自动隐藏（路径可能在 allowRoots 外）
+      pickedBox: {
+        display: 'flex', alignItems: 'center', gap: 8, border: `1px solid ${border}`,
+        background: base, borderRadius: 8, padding: 6, maxWidth: '100%', minWidth: 0,
+      },
+      pickedImg: {
+        width: 42, height: 42, flex: 'none', borderRadius: 6, objectFit: 'cover',
+        background: surface, border: `1px solid ${border}`,
+      },
+      pickerGrid: {
+        display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(104px, 1fr))', gap: 6,
+      },
+      pickerItem: {
+        border: `1px solid ${border}`, background: base, borderRadius: 7, padding: 0,
+        cursor: 'pointer', overflow: 'hidden', display: 'flex', flexDirection: 'column', minWidth: 0,
+      },
+      pickerThumb: {
+        width: '100%', height: 78, objectFit: 'contain', display: 'block', background: surface,
+      },
+      pickerName: {
+        fontSize: 8.5, color: muted, padding: '2px 4px', fontFamily: 'monospace',
+        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+      },
       banner: (tone) => ({
         border: `1px solid color-mix(in srgb, ${TONE[tone]} 45%, transparent)`,
         background: `color-mix(in srgb, ${TONE[tone]} 12%, transparent)`, color: TONE[tone],
@@ -424,10 +456,7 @@ window.__ModuleLoader__.load({
 
     function createApi() {
       let token = ''
-      async function call(path, options = {}) {
-        const headers = { 'content-type': 'application/json' }
-        if (token) headers['x-pcb-token'] = token
-        const res = await fetch(resolve(path), { ...options, headers })
+      async function parse(res) {
         let data = null
         try { data = await res.json() } catch { /* 非 JSON */ }
         if (!res.ok || (data && data.ok === false)) {
@@ -437,12 +466,24 @@ window.__ModuleLoader__.load({
         }
         return data?.value
       }
+      async function call(path, options = {}) {
+        const headers = { 'content-type': 'application/json' }
+        if (token) headers['x-pcb-token'] = token
+        return parse(await fetch(resolve(path), { ...options, headers }))
+      }
       return {
         setToken: (value) => { token = value || '' },
         get: (path) => call(path),
         post: (path, body) => call(path, { method: 'POST', body: JSON.stringify(body ?? {}) }),
         put: (path, body) => call(path, { method: 'PUT', body: JSON.stringify(body ?? {}) }),
         del: (path) => call(path, { method: 'DELETE' }),
+        /** 直接把 File/Blob 的字节 POST 过去（图片导入兜底）。 */
+        async upload(path, file) {
+          const headers = { 'content-type': file.type || 'application/octet-stream' }
+          if (token) headers['x-pcb-token'] = token
+          if (file.name) headers['x-pcb-filename'] = encodeURIComponent(file.name)
+          return parse(await fetch(resolve(path), { method: 'POST', headers, body: file }))
+        },
       }
     }
     const api = createApi()
@@ -456,9 +497,60 @@ window.__ModuleLoader__.load({
       return cut > 0 ? raw.slice(0, cut + 1) : ''
     }
 
+    /** 取文件名（不含目录）。 */
+    function nameOf(path) {
+      const raw = String(path ?? '')
+      const cut = Math.max(raw.lastIndexOf('\\'), raw.lastIndexOf('/'))
+      return cut >= 0 ? raw.slice(cut + 1) : raw
+    }
+
     /** 任务终态：只有这些状态允许删除记录（queued / running / cancel_requested 先取消）。 */
     const TERMINAL_JOB_STATES = ['done', 'failed', 'canceled', 'interrupted']
     const isTerminalJob = (status) => TERMINAL_JOB_STATES.includes(status)
+
+    // ------------------------------------------------------------------
+    // 本地图片取得方式：拖入 / 粘贴 / 选文件 / 从图库选
+    // ------------------------------------------------------------------
+    const IMAGE_EXT_RE = /\.(png|jpe?g|webp|bmp|heic|heif)$/i
+    const isImageFile = (file) => Boolean(file) && (/^image\//i.test(file.type || '') || IMAGE_EXT_RE.test(file.name || ''))
+
+    /**
+     * DSH Desktop 的 preload 暴露了 __DSH_HOST_PATHS__.pathFor(file)（Electron webUtils.getPathForFile），
+     * 拖入 / 文件对话框选中的 File 能直接换回真实本地路径 —— 于是零副本、Python 读的就是用户那张原图。
+     * 浏览器形态（没有 preload）和剪贴板截图（没有源文件）拿不到路径，只能走 /pcb/import 上传一份。
+     */
+    function hostPathFor(file) {
+      try {
+        const bridge = typeof window !== 'undefined' ? window.__DSH_HOST_PATHS__ : null
+        if (!bridge || typeof bridge.pathFor !== 'function') return ''
+        return String(bridge.pathFor(file) || '')
+      } catch {
+        return ''
+      }
+    }
+
+    /** 当前环境能否拿到本地路径（决定提示文案：零副本 / 会复制一份）。 */
+    function hasHostPathBridge() {
+      try {
+        return typeof window !== 'undefined' && typeof window.__DSH_HOST_PATHS__?.pathFor === 'function'
+      } catch {
+        return false
+      }
+    }
+
+    /** 从 DataTransfer / ClipboardEvent 里捞出第一个图片 File。 */
+    function imageFileFrom(container) {
+      if (!container) return null
+      const files = container.files ? Array.from(container.files) : []
+      for (const file of files) if (isImageFile(file)) return file
+      const items = container.items ? Array.from(container.items) : []
+      for (const item of items) {
+        if (item.kind !== 'file') continue
+        const file = item.getAsFile?.()
+        if (isImageFile(file)) return file
+      }
+      return null
+    }
 
     function StatusBadge({ status, pulse = false }) {
       const meta = statusOf(status)
@@ -739,6 +831,50 @@ window.__ModuleLoader__.load({
       ])
     }
 
+    /**
+     * 「从图库选一张图」弹层：列出原图目录里的图片，点一张即填入图片路径。
+     * 这条路径不依赖 Electron preload，浏览器形态同样可用。
+     */
+    function ImagePickerModal({ open, items, loading, onPick, onClose, onRefresh }) {
+      if (!open) return null
+      return h('div', { style: C.modal, onClick: onClose }, [
+        h('div', { key: 'card', style: C.modalCard, onClick: (e) => e.stopPropagation() }, [
+          h('div', { key: 'h', style: C.modalHead }, [
+            h(SectionTitle, { key: 't', icon: 'images' }, '从图库选一张图'),
+            h('span', { key: 'c', style: C.badge }, `${items.length} 张`),
+            h('span', { key: 'f', style: { flex: 1 } }),
+            h('button', { key: 'r', type: 'button', style: { ...C.iconBtn, width: 22, height: 22 }, title: '刷新', onClick: onRefresh }, h(Icon, { name: 'refresh', size: 12 })),
+            h('button', { key: 'x', type: 'button', style: { ...C.button, padding: '3px 8px', fontSize: 10 }, onClick: onClose }, '关闭'),
+          ]),
+          h('div', { key: 'b', style: C.modalBody }, [
+            loading ? h('div', { key: 'l', style: C.muted }, '加载中…') : null,
+            !loading && items.length === 0
+              ? h('div', { key: 'e', style: { ...C.muted, textAlign: 'center', padding: 14 } }, '原图目录里没有图片。可先用「选择图片…」从别的目录导入。')
+              : null,
+            h('div', { key: 'g', style: C.pickerGrid }, items.map((file) => h('button', {
+              key: file.path,
+              type: 'button',
+              style: C.pickerItem,
+              title: file.path,
+              onClick: () => onPick(file.path),
+            }, [
+              h('img', {
+                key: 'i', src: fileUrl(file.path), loading: 'lazy', alt: file.name, style: C.pickerThumb,
+                onError: (e) => { e.currentTarget.style.visibility = 'hidden' },
+              }),
+              h('div', { key: 'n', style: C.pickerName }, file.name),
+            ]))),
+          ]),
+          h('div', { key: 'f', style: C.modalFoot }, [
+            h('span', { key: 't', style: { ...C.muted, fontSize: 9.5 } },
+              hasHostPathBridge()
+                ? '桌面版：拖入 / 选择 / 复制粘贴都用原文件，不复制。'
+                : '浏览器形态：拖入或粘贴的图片会复制一份到插件目录，再按路径生成。'),
+          ]),
+        ]),
+      ])
+    }
+
     function ParamsPane({
       form, setForm, palettes, prompt, promptBusy, promptState,
       onLoadPrompt, onResetPrompt, onRun, runBusy, runError, activeJob,
@@ -746,6 +882,7 @@ window.__ModuleLoader__.load({
       promptLib, promptLibBusy, promptLibOpen, setPromptLibOpen,
       onPromptLibSave, onPromptLibDelete, onPromptLibApply,
       presets, onOpenDir, onSavePreset, onDeletePreset, onRunWith,
+      onChooseImage, onOpenImagePicker,
     }) {
       const list = palettes?.palettes ?? []
       const presetList = presets?.presets ?? []
@@ -841,11 +978,12 @@ window.__ModuleLoader__.load({
                 ]),
               ])
             : h('div', { key: 'one' }, [
-                h('label', { key: 'l', style: C.label }, '图片路径'),
+                h('label', { key: 'l', style: C.label }, '图片'),
                 h('div', { key: 'row', style: C.row }, [
                   h('input', {
                     key: 'i', style: { ...C.input, flex: 1, minWidth: 0 }, value: form.image,
-                    placeholder: '绝对路径', onChange: (e) => setForm({ ...form, image: e.target.value }),
+                    placeholder: '拖入图片、Ctrl+V 粘贴，或点下方「选择图片…」',
+                    onChange: (e) => setForm({ ...form, image: e.target.value }),
                   }),
                   h('button', {
                     key: 'open', type: 'button',
@@ -855,6 +993,31 @@ window.__ModuleLoader__.load({
                     onClick: () => onOpenDir(dirOf(form.image)),
                   }, h(Icon, { name: 'folder', size: 13 })),
                 ]),
+                h('div', { key: 'pick', style: { display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center', marginTop: 5 } }, [
+                  h('button', { key: 'file', type: 'button', style: { ...C.button, padding: '3px 8px', fontSize: 10 }, onClick: onChooseImage },
+                    [h(Icon, { key: 'i', name: 'file', size: 11 }), '选择图片…']),
+                  h('button', { key: 'lib', type: 'button', style: { ...C.button, padding: '3px 8px', fontSize: 10 }, onClick: onOpenImagePicker },
+                    [h(Icon, { key: 'i', name: 'images', size: 11 }), '从图库选']),
+                  h('span', { key: 'hint', style: { ...C.muted, fontSize: 9, flex: 1, minWidth: 120 } },
+                    hasHostPathBridge() ? '也可直接拖入 / Ctrl+V 粘贴（用原文件，不复制）' : '拖入 / 粘贴会复制一份再生成'),
+                ]),
+                form.image
+                  ? h('div', { key: 'picked', style: { ...C.pickedBox, marginTop: 5 } }, [
+                      h('img', {
+                        key: 'i', src: fileUrl(form.image), alt: '', style: C.pickedImg,
+                        onError: (e) => { e.currentTarget.style.visibility = 'hidden' },
+                      }),
+                      h('div', { key: 't', style: { flex: 1, minWidth: 0 } }, [
+                        h('div', { key: 'n', style: { fontSize: 10.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(form.image)),
+                        h('div', { key: 'p', style: { ...C.muted, fontSize: 8.5, wordBreak: 'break-all' } }, form.image),
+                      ]),
+                      h('button', {
+                        key: 'x', type: 'button',
+                        style: { ...C.iconBtn, width: 20, height: 20, border: 'none', background: 'transparent', flex: 'none' },
+                        title: '清除已选图片', onClick: () => setForm((prev) => ({ ...prev, image: '' })),
+                      }, h(Icon, { name: 'x', size: 10 })),
+                    ])
+                  : null,
               ]),
           h('div', { key: 'pal' }, [
             h('label', { key: 'l', style: C.label }, '默认色系'),
@@ -1272,6 +1435,12 @@ window.__ModuleLoader__.load({
       const [promptLibOpen, setPromptLibOpen] = useState(false)
       const [presets, setPresets] = useState(null)
       const [lightbox, setLightbox] = useState(null)
+      // 图片取得方式：拖拽高亮 + 隐藏的 file input + 「从图库选」弹层
+      const [dragActive, setDragActive] = useState(false)
+      const [imagePicker, setImagePicker] = useState({ open: false, loading: false, items: [] })
+      const panelRef = useRef(null)
+      const fileInputRef = useRef(null)
+      const lastPanelPointerDown = useRef(0)
       const [form, setForm] = useState({
         mode: 'batch', input: '', image: '', start: 1, count: 3, palette: 'blue',
         reuse: false, seed: 20261206, maxPixels: null, prompt: '',
@@ -1355,6 +1524,78 @@ window.__ModuleLoader__.load({
           showAlert('error', '打开失败', error.message)
         }
       }, [showAlert])
+
+      // ------------------------------------------------------------------
+      // 图片来源：拖入 / 粘贴 / 选文件 / 从图库选
+      // ------------------------------------------------------------------
+      /**
+       * 统一入口。Desktop 下 pathFor(file) 直接给真实路径（零副本，Python 读的就是原图）；
+       * 拿不到路径时（浏览器形态、剪贴板截图）才把字节传到 /pcb/import 落一份再按路径生成。
+       */
+      const acceptImage = useCallback(async (file) => {
+        if (!file) return
+        if (!isImageFile(file)) {
+          showAlert('warning', '不是图片文件', file.name || String(file.type || ''))
+          return
+        }
+        const nativePath = hostPathFor(file)
+        if (nativePath) {
+          setForm((prev) => ({ ...prev, mode: 'one', image: nativePath }))
+          setPane('params')
+          showAlert('success', '已选图片', nativePath, 3000)
+          return
+        }
+        try {
+          const value = await api.upload('pcb/import', file)
+          setForm((prev) => ({ ...prev, mode: 'one', image: value.path }))
+          setPane('params')
+          showAlert('success', '已导入图片', `已复制到 ${value.path}`, 5000)
+        } catch (error) {
+          showAlert('error', '导入图片失败', error.message)
+        }
+      }, [showAlert])
+
+      const chooseImageFile = useCallback(() => {
+        fileInputRef.current?.click()
+      }, [])
+
+      const refreshImagePicker = useCallback(async () => {
+        setImagePicker((prev) => ({ ...prev, open: true, loading: true }))
+        try {
+          const value = await api.get('pcb/gallery?kind=source')
+          setImagePicker({ open: true, loading: false, items: value?.items ?? [] })
+        } catch (error) {
+          setImagePicker((prev) => ({ ...prev, loading: false }))
+          showAlert('error', '读取图库失败', error.message)
+        }
+      }, [showAlert])
+
+      const openImagePicker = useCallback(() => {
+        void refreshImagePicker()
+      }, [refreshImagePicker])
+
+      // 粘贴：只在「焦点在面板内」或「最近 30 秒点过面板」时接管，
+      // 免得抢走聊天输入框里粘贴图片的默认行为。纯文本粘贴（没有文件）一律放行给输入框。
+      useEffect(() => {
+        const onPointerDown = (event) => {
+          if (panelRef.current?.contains(event.target)) lastPanelPointerDown.current = Date.now()
+        }
+        const onPaste = (event) => {
+          const file = imageFileFrom(event.clipboardData)
+          if (!file) return
+          const withinPanel = Boolean(panelRef.current?.contains(event.target))
+          const recent = Date.now() - lastPanelPointerDown.current < 30000
+          if (!withinPanel && !recent) return
+          event.preventDefault()
+          void acceptImage(file)
+        }
+        document.addEventListener('pointerdown', onPointerDown, true)
+        document.addEventListener('paste', onPaste)
+        return () => {
+          document.removeEventListener('pointerdown', onPointerDown, true)
+          document.removeEventListener('paste', onPaste)
+        }
+      }, [acceptImage])
 
       // 预设图库整体提交（只回传服务端认的三个字段，exists 由服务端重新探测）
       const writePresets = useCallback(async (nextList, successTitle, successDetail = '') => {
@@ -1673,7 +1914,44 @@ window.__ModuleLoader__.load({
       const comfy = health?.comfy
       const promptState = form.prompt && form.prompt.trim() !== '' ? '状态：已自定义' : '状态：使用默认值'
 
-      return h('div', { style: C.page }, [
+      return h('div', {
+        ref: panelRef,
+        // 稳定的测试/调试锚点（拖拽投放目标就是它）
+        'data-pcb-panel': 'root',
+        // position:relative 供拖拽遮罩绝对定位；整个面板都是图片投放目标
+        style: { ...C.page, position: 'relative' },
+        onDragOver: (event) => {
+          const types = Array.from(event.dataTransfer?.types ?? [])
+          if (!types.includes('Files')) return
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'copy'
+          if (!dragActive) setDragActive(true)
+        },
+        onDragLeave: (event) => {
+          if (event.currentTarget.contains(event.relatedTarget)) return
+          setDragActive(false)
+        },
+        onDrop: (event) => {
+          event.preventDefault()
+          setDragActive(false)
+          const file = imageFileFrom(event.dataTransfer)
+          if (file) void acceptImage(file)
+        },
+      }, [
+        // 隐藏的原生文件对话框入口：点「选择图片…」时由 chooseImageFile 触发
+        h('input', {
+          key: 'file-input',
+          type: 'file',
+          accept: 'image/*',
+          'data-pcb-file-input': 'image',
+          ref: fileInputRef,
+          style: { display: 'none' },
+          onChange: (event) => {
+            const file = event.target.files?.[0]
+            event.target.value = ''
+            if (file) void acceptImage(file)
+          },
+        }),
         h('div', { key: 'header', style: C.header }, [
           h('div', { key: 'brand', style: C.brandRow }, [
             h('div', { key: 'ic', style: C.brandIcon }, h(Icon, { name: 'cpu', size: 17 })),
@@ -1739,6 +2017,8 @@ window.__ModuleLoader__.load({
           onSavePreset: savePreset,
           onDeletePreset: deletePreset,
           onRunWith: run,
+          onChooseImage: chooseImageFile,
+          onOpenImagePicker: openImagePicker,
         }) : null,
         pane === 'gallery' ? h(GalleryPane, {
           key: 'ga', kind: galleryKind, setKind: setGalleryKind, gallery,
@@ -1766,6 +2046,26 @@ window.__ModuleLoader__.load({
           ]),
           h('span', { key: 'cfg', style: { ...C.mono, flex: 1, textAlign: 'right' } }, health?.config?.inputDir ?? ''),
         ]),
+        dragActive ? h('div', { key: 'drop', style: C.dropOverlay }, [
+          h(Icon, { key: 'i', name: 'images', size: 26 }),
+          h('div', { key: 't' }, '松开鼠标，导入这张图片'),
+          h('div', {
+            key: 's', style: { fontSize: 10, fontWeight: 400, opacity: 0.85 },
+          }, hasHostPathBridge() ? '直接用原文件路径，不复制' : '会复制一份到插件目录再生成'),
+        ]) : null,
+        h(ImagePickerModal, {
+          key: 'image-picker',
+          open: imagePicker.open,
+          items: imagePicker.items,
+          loading: imagePicker.loading,
+          onClose: () => setImagePicker((prev) => ({ ...prev, open: false })),
+          onRefresh: () => { void refreshImagePicker() },
+          onPick: (path) => {
+            setForm((prev) => ({ ...prev, mode: 'one', image: path }))
+            setImagePicker((prev) => ({ ...prev, open: false }))
+            showAlert('success', '已选图片', path, 2500)
+          },
+        }),
         lightbox ? h('div', {
           key: 'lb', style: C.lightbox,
           onClick: () => setLightbox(null),

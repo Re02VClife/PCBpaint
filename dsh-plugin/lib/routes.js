@@ -2,7 +2,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { extname } from 'node:path'
 
-import { handleError, HttpError, ok, readJsonBody, requireMethod } from './security/request-validator.js'
+import { handleError, HttpError, ok, readJsonBody, readRawBody, requireMethod } from './security/request-validator.js'
 
 const CONTENT_TYPES = {
   '.png': 'image/png',
@@ -199,6 +199,25 @@ async function dispatch(req, res, services, url, origin) {
     assertWrite()
     const body = await readJsonBody(req, services.config.requestBodyLimitBytes)
     ok(res, await services.fs.openInExplorer({ path: body.path, select: body.select === true }))
+    return
+  }
+
+  if (path === '/pcb/import') {
+    // 浏览器 / 剪贴板截图没有本地路径时，把图片字节送过来落盘，返回绝对路径
+    if (!requireMethod(req, res, ['POST'])) return
+    assertWrite()
+    const bytes = await readRawBody(req, 20 * 1024 * 1024)
+    let filename = ''
+    try {
+      filename = decodeURIComponent(String(req.headers['x-pcb-filename'] ?? ''))
+    } catch {
+      filename = ''
+    }
+    ok(res, await services.imports.save({
+      bytes,
+      filename,
+      mime: String(req.headers['content-type'] ?? ''),
+    }))
     return
   }
 

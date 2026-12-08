@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useState, useEffect, useCallback, useMemo } = React
+    const { useState, useEffect, useCallback, useMemo, useRef } = React
 
     const ID = 'dsh-pcb-paint'
     const KIND = 'pcb-paint'
@@ -84,6 +84,8 @@ window.__ModuleLoader__.load({
       sparkles: ['M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z', 'M18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z'],
       eye: ['M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'],
       save: ['M5 3h11l3 3v15H5z', 'M8 3v5h7V3', 'M8 13h8v8H8z'],
+      // 提示词库入口（「管理」按钮）
+      book: ['M4 4h6a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H4z', 'M20 4h-6a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h6z'],
     }
 
     function Icon({ name, size = 16, style, className }) {
@@ -318,6 +320,62 @@ window.__ModuleLoader__.load({
         fontFamily: 'monospace', fontSize: 10, lineHeight: 1.45, whiteSpace: 'pre-wrap', wordBreak: 'break-all',
         background: base, border: `1px solid ${border}`, borderRadius: 7, padding: 7, maxHeight: 150, overflow: 'auto', color: muted,
       },
+      // ---- 功能面新增样式（提示词库弹层 / 预设 chip / 卡片角标按钮 / 行内确认条）----
+      // 刻意不复用 C.lightbox：那个是图片灯箱（rgba(0,0,0,.78)），普通对话框用这么重的遮罩会瞎眼
+      modal: {
+        position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(0,0,0,.45)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16,
+      },
+      modalCard: {
+        width: 'min(720px, 92vw)', maxHeight: '78vh', background: surface, color: text,
+        border: `1px solid ${border}`, borderRadius: 12, display: 'flex', flexDirection: 'column',
+        overflow: 'hidden', boxShadow: '0 18px 50px rgba(0,0,0,.35)',
+      },
+      modalHead: {
+        display: 'flex', alignItems: 'center', gap: 6, padding: '10px 12px',
+        borderBottom: `1px solid ${border}`, background: base, flex: 'none',
+      },
+      modalBody: { padding: 10, display: 'flex', flexDirection: 'column', gap: 6, overflow: 'auto', flex: 1 },
+      modalFoot: {
+        display: 'flex', alignItems: 'center', gap: 6, padding: '8px 12px',
+        borderTop: `1px solid ${border}`, background: base, flexWrap: 'wrap', flex: 'none',
+      },
+      promptRow: {
+        border: `1px solid ${border}`, background: base, borderRadius: 8, padding: '6px 7px',
+        display: 'flex', alignItems: 'flex-start', gap: 6,
+      },
+      // 预设 chip：整条可点（套用目录），右侧 ▶ 立即开跑、× 删除
+      chip: {
+        display: 'inline-flex', alignItems: 'center', gap: 3, maxWidth: '100%', minWidth: 0,
+        border: `1px solid ${border}`, background: base, color: text, borderRadius: 999,
+        padding: '2px 4px 2px 8px', fontSize: 10, cursor: 'pointer', lineHeight: 1.7,
+      },
+      chipOn: {
+        borderColor: 'var(--dsw-alias-brand-primary)',
+        background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent)',
+        color: 'var(--dsw-alias-brand-primary)', fontWeight: 600,
+      },
+      chipGhost: { borderStyle: 'dashed', color: muted, background: 'transparent', padding: '2px 8px' },
+      chipAction: {
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 15, height: 15,
+        borderRadius: 8, border: 'none', background: 'transparent', color: 'inherit',
+        cursor: 'pointer', padding: 0, flex: 'none', opacity: 0.75,
+      },
+      // 缩略图卡片容器：相对定位，好让右下角的「在资源管理器中显示」角标压在上面
+      thumbCardRel: { position: 'relative', minWidth: 0, display: 'flex', flexDirection: 'column' },
+      // 图片可能很亮，角标必须有半透明底才看得清
+      cardAction: {
+        position: 'absolute', right: 4, bottom: 4, zIndex: 2,
+        width: 22, height: 22, borderRadius: 6, padding: 0, cursor: 'pointer',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        border: '1px solid rgba(255,255,255,.45)', background: 'rgba(0,0,0,.55)', color: '#fff',
+      },
+      confirmBar: {
+        display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', marginTop: 2,
+        border: `1px dashed color-mix(in srgb, ${TONE.error} 45%, transparent)`,
+        background: `color-mix(in srgb, ${TONE.error} 8%, transparent)`,
+        borderRadius: 7, padding: '5px 7px',
+      },
       banner: (tone) => ({
         border: `1px solid color-mix(in srgb, ${TONE[tone]} 45%, transparent)`,
         background: `color-mix(in srgb, ${TONE[tone]} 12%, transparent)`, color: TONE[tone],
@@ -367,11 +425,23 @@ window.__ModuleLoader__.load({
         get: (path) => call(path),
         post: (path, body) => call(path, { method: 'POST', body: JSON.stringify(body ?? {}) }),
         put: (path, body) => call(path, { method: 'PUT', body: JSON.stringify(body ?? {}) }),
+        del: (path) => call(path, { method: 'DELETE' }),
       }
     }
     const api = createApi()
 
     const statusOf = (status) => STATUS[status] ?? { label: status === 'idle' ? '空闲' : (status || '空闲'), tone: 'muted' }
+
+    /** 取路径的目录部分（保留末尾分隔符，盘符根目录 `C:\` 才不会退化成 `C:`）。取不到返回空串。 */
+    function dirOf(path) {
+      const raw = String(path ?? '')
+      const cut = Math.max(raw.lastIndexOf('\\'), raw.lastIndexOf('/'))
+      return cut > 0 ? raw.slice(0, cut + 1) : ''
+    }
+
+    /** 任务终态：只有这些状态允许删除记录（queued / running / cancel_requested 先取消）。 */
+    const TERMINAL_JOB_STATES = ['done', 'failed', 'canceled', 'interrupted']
+    const isTerminalJob = (status) => TERMINAL_JOB_STATES.includes(status)
 
     function StatusBadge({ status, pulse = false }) {
       const meta = statusOf(status)
@@ -611,12 +681,58 @@ window.__ModuleLoader__.load({
     // ------------------------------------------------------------------
     // 生成参数
     // ------------------------------------------------------------------
+    /**
+     * 预设图库 chip：单击 = 把该目录设为当前原图目录；▶ = 用该目录立即开跑；× = 删除。
+     * 外层用 span + role="button"（里面还要放 ▶ / × 两个动作，button 不能嵌套 button）。
+     * exists === false（目录被删 / 移动盘不在）时整体降透明度，但仍可点。
+     */
+    function PresetChip({ preset, active, onUse, onRun, onDelete }) {
+      const missing = preset.exists === false
+      const activate = (event) => {
+        if (event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        onUse()
+      }
+      const action = (handler) => ({
+        onClick: (e) => { e.stopPropagation(); handler() },
+        onKeyDown: (e) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return
+          e.stopPropagation()
+          e.preventDefault()
+          handler()
+        },
+      })
+      return h('span', {
+        role: 'button',
+        tabIndex: 0,
+        'aria-pressed': active,
+        title: missing ? `目录不存在：${preset.path}` : preset.path,
+        style: { ...C.chip, ...(active ? C.chipOn : {}), ...(missing ? { opacity: 0.5 } : {}) },
+        onClick: activate,
+        onKeyDown: activate,
+      }, [
+        h('span', {
+          key: 'n',
+          style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 150 },
+        }, preset.name),
+        h('span', { key: 'run', role: 'button', tabIndex: 0, title: '用这个目录立即开跑', style: C.chipAction, ...action(onRun) },
+          h(Icon, { name: 'play', size: 9 })),
+        h('span', { key: 'del', role: 'button', tabIndex: 0, title: '删除这个预设（不删目录）', style: C.chipAction, ...action(onDelete) },
+          h(Icon, { name: 'x', size: 9 })),
+      ])
+    }
+
     function ParamsPane({
       form, setForm, palettes, prompt, promptBusy, promptState,
       onLoadPrompt, onResetPrompt, onRun, runBusy, runError, activeJob,
       workflows, workflowId, setWorkflowId, onOpenComfy, brandOn = ON_DARK,
+      promptLib, promptLibBusy, promptLibOpen, setPromptLibOpen,
+      onPromptLibSave, onPromptLibDelete, onPromptLibApply,
+      presets, onOpenDir, onSavePreset, onDeletePreset, onRunWith,
     }) {
       const list = palettes?.palettes ?? []
+      const presetList = presets?.presets ?? []
+      const promptList = promptLib?.prompts ?? []
       const paletteOptions = list.map((p) => ({
         value: p.slug,
         label: `${p.name}（${p.source === 'card' ? '实物取样' : '自拟'} · ${String(p.colors.mask).toUpperCase()}）`,
@@ -627,6 +743,11 @@ window.__ModuleLoader__.load({
       const canRun = !running && !runBusy && wf?.valid !== false
       const runLabel = runBusy ? '启动中…' : running ? '当前已有任务运行中…' : wf?.valid === false ? '工作流映射无效（无法启动）' : form.mode === 'batch' ? `启动批量生成（共 ${form.count} 张）` : '启动单张生成'
       const displayPrompt = form.prompt && form.prompt !== '' ? form.prompt : prompt
+      // 「＋ 存为新提示词」存的是文本框此刻显示的内容（未编辑时就是色系默认值，收藏所见即所得）
+      const promptText = displayPrompt
+      // 「覆盖」只回写用户真正编辑过的 form.prompt：未编辑时为空 → 宁可提示也不要把色系默认值
+      // 静默灌回一条已存提示词（那是不可逆的数据覆盖）
+      const overwriteText = form.prompt ?? ''
       return h('div', { style: C.bodyGrid }, [
         h('div', { key: 'run', style: { ...C.card, alignSelf: 'start', minWidth: 0 } }, [
           h('div', { key: 'h', style: C.row }, [
@@ -648,7 +769,48 @@ window.__ModuleLoader__.load({
             ? h('div', { key: 'batch', style: C.col }, [
                 h('div', { key: 'dir' }, [
                   h('label', { key: 'l', style: C.label }, '原图目录'),
-                  h('input', { key: 'i', style: C.input, value: form.input, onChange: (e) => setForm({ ...form, input: e.target.value }) }),
+                  h('div', { key: 'row', style: C.row }, [
+                    h('input', {
+                      key: 'i', style: { ...C.input, flex: 1, minWidth: 0 }, value: form.input,
+                      onChange: (e) => setForm({ ...form, input: e.target.value }),
+                    }),
+                    h('button', {
+                      key: 'open', type: 'button', style: { ...C.iconBtn, flex: 'none' },
+                      title: '在资源管理器中打开原图目录', onClick: () => onOpenDir(form.input),
+                    }, h(Icon, { name: 'folder', size: 13 })),
+                    h('button', {
+                      key: 'save', type: 'button', style: { ...C.iconBtn, flex: 'none' },
+                      title: '把当前目录存为预设', onClick: () => onSavePreset(form.input),
+                    }, h(Icon, { name: 'plus', size: 13 })),
+                  ]),
+                  h('div', {
+                    key: 'presets',
+                    style: { display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center', marginTop: 5 },
+                  }, [
+                    presetList.length === 0
+                      ? h('span', { key: 'empty', style: { ...C.muted, fontSize: 9.5 } }, '暂无预设，点右侧 ＋ 把当前目录存为预设')
+                      : presetList.map((preset) => h(PresetChip, {
+                          key: preset.id,
+                          preset,
+                          active: form.input === preset.path,
+                          onUse: () => setForm((prev) => ({ ...prev, input: preset.path })),
+                          onRun: () => onRunWith({ input: preset.path }),
+                          onDelete: () => onDeletePreset(preset.id),
+                        })),
+                    h('span', {
+                      key: 'add',
+                      role: 'button',
+                      tabIndex: 0,
+                      title: '把当前原图目录存为预设',
+                      style: { ...C.chip, ...C.chipGhost },
+                      onClick: () => onSavePreset(form.input),
+                      onKeyDown: (e) => {
+                        if (e.key !== 'Enter' && e.key !== ' ') return
+                        e.preventDefault()
+                        onSavePreset(form.input)
+                      },
+                    }, [h(Icon, { key: 'i', name: 'plus', size: 9 }), h('span', { key: 't' }, '存为预设')]),
+                  ]),
                 ]),
                 h('div', { key: 'sc', style: C.grid2 }, [
                   h('div', { key: 's' }, [
@@ -663,7 +825,19 @@ window.__ModuleLoader__.load({
               ])
             : h('div', { key: 'one' }, [
                 h('label', { key: 'l', style: C.label }, '图片路径'),
-                h('input', { key: 'i', style: C.input, value: form.image, placeholder: '绝对路径', onChange: (e) => setForm({ ...form, image: e.target.value }) }),
+                h('div', { key: 'row', style: C.row }, [
+                  h('input', {
+                    key: 'i', style: { ...C.input, flex: 1, minWidth: 0 }, value: form.image,
+                    placeholder: '绝对路径', onChange: (e) => setForm({ ...form, image: e.target.value }),
+                  }),
+                  h('button', {
+                    key: 'open', type: 'button',
+                    style: { ...C.iconBtn, flex: 'none', ...(form.image ? {} : { opacity: 0.45, cursor: 'not-allowed' }) },
+                    title: form.image ? '在资源管理器中打开这张图所在的文件夹' : '先填写图片路径',
+                    disabled: !form.image,
+                    onClick: () => onOpenDir(dirOf(form.image)),
+                  }, h(Icon, { name: 'folder', size: 13 })),
+                ]),
               ]),
           h('div', { key: 'pal' }, [
             h('label', { key: 'l', style: C.label }, '默认色系'),
@@ -696,7 +870,7 @@ window.__ModuleLoader__.load({
           runError ? h('div', { key: 'err', style: C.errorBox }, [h(Icon, { key: 'i', name: 'alert', size: 12 }), h('span', { key: 't' }, runError)]) : null,
           h('button', {
             key: 'go', type: 'button', style: { ...C.primary(brandOn), ...(canRun ? {} : C.primaryDisabled) },
-            disabled: !canRun, onClick: onRun,
+            disabled: !canRun, onClick: () => onRun(),
           }, [h(Icon, { key: 'i', name: 'play', size: 13 }), runLabel]),
         ]),
         h('div', { key: 'prompt', style: { ...C.card, alignSelf: 'start', minWidth: 0 } }, [
@@ -708,6 +882,12 @@ window.__ModuleLoader__.load({
                 border: `1px solid ${selected.colors.mask}`, background: `${selected.colors.mask}22`, color: text,
               },
             }, [h('span', { key: 'd', style: { width: 7, height: 7, borderRadius: 4, background: selected.colors.mask } }), selected.name]) : null,
+            h('button', {
+              key: 'lib', type: 'button',
+              style: { ...C.button, padding: '3px 6px', fontSize: 9.5 },
+              title: '管理提示词库（多套保存 / 套用 / 覆盖 / 删除）',
+              onClick: () => setPromptLibOpen(true),
+            }, [h(Icon, { key: 'i', name: 'book', size: 10 }), `管理${promptList.length > 0 ? ` ${promptList.length}` : ''}`]),
             h('button', { key: 'r', type: 'button', style: { ...C.button, padding: '3px 6px', fontSize: 9.5 }, onClick: onResetPrompt }, [h(Icon, { key: 'i', name: 'rotate', size: 10 }), '恢复默认']),
           ]),
           h('textarea', {
@@ -747,13 +927,85 @@ window.__ModuleLoader__.load({
               : null,
           ]))) : null,
         ]),
+        promptLibOpen
+          ? h('div', { key: 'promptLib', style: C.modal, onClick: () => setPromptLibOpen(false) }, [
+              h('div', { key: 'card', style: C.modalCard, onClick: (e) => e.stopPropagation() }, [
+                h('div', { key: 'h', style: C.modalHead }, [
+                  h(Icon, { key: 'i', name: 'book', size: 15, style: { color: 'var(--dsw-alias-brand-primary)' } }),
+                  h('span', { key: 't', style: { fontSize: 12, fontWeight: 700 } }, '提示词库'),
+                  h('span', { key: 'c', style: C.badge }, `${promptList.length} 条`),
+                  h('span', { key: 'sp', style: { flex: 1 } }),
+                  h('button', {
+                    key: 'x', type: 'button', style: { ...C.button, padding: '3px 8px', fontSize: 10.5 }, title: '关闭提示词库',
+                    onClick: () => setPromptLibOpen(false),
+                  }, [h(Icon, { key: 'i', name: 'x', size: 11 }), '关闭']),
+                ]),
+                h('div', { key: 'b', style: C.modalBody }, [
+                  promptLibBusy && promptList.length === 0
+                    ? h('div', { key: 'l', style: C.muted }, '提示词库加载中…')
+                    : null,
+                  !promptLibBusy && promptList.length === 0
+                    ? h('div', { key: 'e', style: { ...C.muted, padding: 10, textAlign: 'center' } },
+                        promptLib
+                          ? '提示词库还是空的。先在文本框里写好提示词，再点下方「把当前文本框存为新提示词」。'
+                          : '提示词库还没读到（原因见上方横幅）。关掉弹层重进「生成参数」会重新拉取。')
+                    : null,
+                  ...promptList.map((item) => {
+                    const chars = [...item.text]
+                    const summary = chars.length > 80 ? `${chars.slice(0, 80).join('')}…` : item.text
+                    return h('div', { key: item.id, style: C.promptRow }, [
+                      h('div', { key: 'm', style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 } }, [
+                        h('div', { key: 'h', style: { display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 } }, [
+                          h('span', {
+                            key: 'n',
+                            style: { fontSize: 11, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                          }, item.name),
+                          item.palette ? h('span', { key: 'p', style: { ...C.badge, fontSize: 9 } }, item.palette) : null,
+                        ]),
+                        h('div', { key: 't', style: { ...C.mono, fontSize: 9.5 }, title: item.text }, summary),
+                      ]),
+                      h('div', { key: 'a', style: { display: 'flex', alignItems: 'center', gap: 4, flex: 'none' } }, [
+                        h('button', {
+                          key: 'apply', type: 'button', style: { ...C.button, padding: '3px 6px', fontSize: 9.5 },
+                          title: '把这一条写进「提示词配置」文本框',
+                          onClick: () => { onPromptLibApply(item.text); setPromptLibOpen(false) },
+                        }, [h(Icon, { key: 'i', name: 'check', size: 10 }), '套用']),
+                        h('button', {
+                          key: 'over', type: 'button', style: { ...C.button, padding: '3px 6px', fontSize: 9.5 },
+                          title: '用你在文本框里编辑过的内容覆盖这一条（未编辑时不可用）', disabled: promptLibBusy,
+                          onClick: () => onPromptLibSave({ id: item.id, name: item.name, palette: item.palette, text: overwriteText }),
+                        }, [h(Icon, { key: 'i', name: 'save', size: 10 }), '覆盖']),
+                        h('button', {
+                          key: 'del', type: 'button',
+                          style: { ...C.iconBtn, width: 22, height: 22, color: TONE.error }, disabled: promptLibBusy,
+                          title: '删除这一条', onClick: () => onPromptLibDelete(item.id),
+                        }, h(Icon, { name: 'trash', size: 12 })),
+                      ]),
+                    ])
+                  }),
+                ]),
+                h('div', { key: 'f', style: C.modalFoot }, [
+                  h('span', { key: 'm', style: { ...C.muted, fontSize: 9.5, flex: 1 } }, `标签取自当前色系：${form.palette}`),
+                  h('button', {
+                    key: 'add', type: 'button', style: C.button, disabled: promptLibBusy,
+                    title: '把当前提示词文本框的内容存成一条新提示词',
+                    onClick: () => {
+                      const name = window.prompt('新提示词名称', '未命名提示词')
+                      if (!name || String(name).trim() === '') return
+                      onPromptLibSave({ name: String(name).trim(), palette: form.palette, text: promptText })
+                    },
+                  }, [h(Icon, { key: 'i', name: 'plus', size: 11 }), '把当前文本框存为新提示词']),
+                ]),
+              ]),
+            ])
+          : null,
       ])
     }
 
     // ------------------------------------------------------------------
     // 作品图库
     // ------------------------------------------------------------------
-    function GalleryPane({ kind, setKind, gallery, palettes, jobs, paletteFilter, setPaletteFilter, onOpen, loading }) {
+    function GalleryPane({ kind, setKind, gallery, palettes, jobs, paletteFilter, setPaletteFilter, onOpen, loading, onOpenLocation }) {
       const items = gallery?.items ?? []
       const groups = gallery?.groups ?? []
       const paletteList = palettes?.palettes ?? []
@@ -798,24 +1050,46 @@ window.__ModuleLoader__.load({
               h('div', { key: 'h', style: C.row }, [
                 h('span', { key: 'n', style: { ...C.mono, flex: 1, whiteSpace: 'normal', wordBreak: 'break-all' } }, group.name),
                 h('span', { key: 'c', style: C.badge }, '4 件套'),
+                h('button', {
+                  key: 'o', type: 'button', style: { ...C.iconBtn, width: 22, height: 22, flex: 'none' },
+                  title: '在资源管理器中打开这个成品文件夹', onClick: () => onOpenLocation(group.dir, false),
+                }, h(Icon, { name: 'folder', size: 12 })),
               ]),
-              h('div', { key: 'g', style: C.groupGrid }, group.files.map((file) => h('button', {
-                key: file.path, type: 'button',
-                style: { border: `1px solid ${border}`, borderRadius: 7, overflow: 'hidden', padding: 0, cursor: 'pointer', background: base },
-                onClick: () => onOpen({ files: group.files, index: group.files.indexOf(file), title: group.name }),
+              h('div', { key: 'g', style: C.groupGrid }, group.files.map((file) => h('div', {
+                key: file.path, style: C.thumbCardRel,
               }, [
-                h('img', { key: 'i', src: fileUrl(file.path), loading: 'lazy', alt: file.name, style: C.thumb }),
-                h('div', { key: 'l', style: { padding: '2px 5px', fontSize: 9, color: muted, textAlign: 'center' } }, file.name.replace(/^\d+_/, '').replace(/\.png$/, '')),
+                h('button', {
+                  key: 'b', type: 'button',
+                  style: { border: `1px solid ${border}`, borderRadius: 7, overflow: 'hidden', padding: 0, cursor: 'pointer', background: base, width: '100%' },
+                  onClick: () => onOpen({ files: group.files, index: group.files.indexOf(file), title: group.name }),
+                }, [
+                  h('img', { key: 'i', src: fileUrl(file.path), loading: 'lazy', alt: file.name, style: C.thumb }),
+                  h('div', { key: 'l', style: { padding: '2px 5px', fontSize: 9, color: muted, textAlign: 'center' } }, file.name.replace(/^\d+_/, '').replace(/\.png$/, '')),
+                ]),
+                h('button', {
+                  key: 'o', type: 'button', style: C.cardAction,
+                  title: '在资源管理器中显示这个文件',
+                  onClick: (e) => { e.stopPropagation(); onOpenLocation(file.path, true) },
+                }, h(Icon, { name: 'folder', size: 11 })),
               ]))),
             ]))
-          : h('div', { key: 'grid', style: C.thumbGrid }, filteredItems.map((file) => h('button', {
-              key: file.path, type: 'button', style: C.thumbCard,
-              onClick: () => onOpen({ files: [{ path: file.path, name: file.name }], index: 0, title: file.name }),
+          : h('div', { key: 'grid', style: C.thumbGrid }, filteredItems.map((file) => h('div', {
+              key: file.path, style: C.thumbCardRel,
             }, [
-              h('img', { key: 'i', src: fileUrl(file.path), loading: 'lazy', alt: file.name, style: C.thumb }),
-              h('div', { key: 'f', style: C.thumbFoot }, [
-                h('div', { key: 'n', style: { ...C.mono, whiteSpace: 'normal', wordBreak: 'break-all', fontSize: 9 } }, file.name.length > 30 ? `${file.name.slice(0, 28)}…` : file.name),
+              h('button', {
+                key: 'b', type: 'button', style: C.thumbCard,
+                onClick: () => onOpen({ files: [{ path: file.path, name: file.name }], index: 0, title: file.name }),
+              }, [
+                h('img', { key: 'i', src: fileUrl(file.path), loading: 'lazy', alt: file.name, style: C.thumb }),
+                h('div', { key: 'f', style: { ...C.thumbFoot, paddingRight: 26 } }, [
+                  h('div', { key: 'n', style: { ...C.mono, whiteSpace: 'normal', wordBreak: 'break-all', fontSize: 9 } }, file.name.length > 30 ? `${file.name.slice(0, 28)}…` : file.name),
+                ]),
               ]),
+              h('button', {
+                key: 'o', type: 'button', style: C.cardAction,
+                title: '在资源管理器中显示这个文件',
+                onClick: (e) => { e.stopPropagation(); onOpenLocation(file.path, true) },
+              }, h(Icon, { name: 'folder', size: 11 })),
             ]))),
       ])
     }
@@ -823,13 +1097,19 @@ window.__ModuleLoader__.load({
     // ------------------------------------------------------------------
     // 运行记录
     // ------------------------------------------------------------------
-    function RunsPane({ jobs, selected, onSelect, logTail, onCancel, onRefresh }) {
+    function RunsPane({ jobs, selected, onSelect, logTail, onCancel, onRefresh, onNew, onDelete }) {
       const list = jobs ?? []
       const task = selected
+      // 删除确认是「行下方展开的内联确认条」，不用 window.confirm：当前只允许一个任务处于待确认态
+      const [confirming, setConfirming] = useState(null)
       return h('div', { style: C.body }, [
         h('div', { key: 'list', style: C.card }, [
           h('div', { key: 'h', style: C.row }, [
             h(SectionTitle, { key: 't', icon: 'history' }, '任务列表'),
+            h('button', {
+              key: 'n', type: 'button', style: { ...C.button, padding: '3px 7px', fontSize: 10 },
+              title: '跳到「生成参数」新建任务', onClick: onNew,
+            }, [h(Icon, { key: 'i', name: 'play', size: 10 }), '新建']),
             h('span', { key: 'c', style: C.badge }, `${list.length} 条`),
             h('button', { key: 'r', type: 'button', style: { ...C.iconBtn, width: 22, height: 22 }, title: '刷新', onClick: onRefresh }, h(Icon, { name: 'refresh', size: 12 })),
           ]),
@@ -839,6 +1119,7 @@ window.__ModuleLoader__.load({
             const total = Math.max(1, stats.total || 1)
             const done = (stats.succeeded ?? 0) + (stats.failed ?? 0)
             const active = task?.id === job.id
+            const terminal = isTerminalJob(job.status)
             return h('div', {
               key: job.id,
               onClick: () => onSelect(job.id),
@@ -850,6 +1131,19 @@ window.__ModuleLoader__.load({
               h('div', { key: 'h', style: C.row }, [
                 h('span', { key: 'id', style: { ...C.mono, flex: 1, whiteSpace: 'normal', wordBreak: 'break-all', fontSize: 9.5 } }, `#${job.id}`),
                 h(StatusBadge, { key: 's', status: job.status }),
+                h('button', {
+                  key: 'd', type: 'button',
+                  style: {
+                    ...C.iconBtn, width: 22, height: 22, flex: 'none', color: terminal ? TONE.error : faint,
+                    ...(terminal ? {} : { opacity: 0.45, cursor: 'not-allowed' }),
+                  },
+                  disabled: !terminal,
+                  title: terminal ? '删除任务记录（可选连产物一起删）' : '任务仍在运行，先取消',
+                  onClick: (e) => {
+                    e.stopPropagation()
+                    setConfirming((prev) => (prev === job.id ? null : job.id))
+                  },
+                }, h(Icon, { name: 'trash', size: 12 })),
               ]),
               h('div', { key: 'm', style: { ...C.muted, display: 'flex', justifyContent: 'space-between', gap: 6 } }, [
                 h('span', { key: 'p' }, `${job.mode === 'batch' ? '批量' : '单张'} · ${job.request?.palette ?? ''}`),
@@ -865,6 +1159,28 @@ window.__ModuleLoader__.load({
                       key: 'x', type: 'button', style: C.dangerBtn,
                       onClick: (e) => { e.stopPropagation(); onCancel(job.id) },
                     }, [h(Icon, { key: 'i', name: 'square', size: 9 }), '取消运行']),
+                  ])
+                : null,
+              confirming === job.id
+                ? h('div', {
+                    key: 'confirm', style: C.confirmBar,
+                    onClick: (e) => e.stopPropagation(),
+                  }, [
+                    h('span', { key: 't', style: { ...C.muted, fontSize: 9.5, flex: '1 1 100%' } },
+                      `确认删除任务 #${job.id}？默认只删记录，产物目录保留。`),
+                    h('button', {
+                      key: 'r', type: 'button', style: C.dangerBtn,
+                      onClick: () => { setConfirming(null); onDelete(job.id, false) },
+                    }, [h(Icon, { key: 'i', name: 'trash', size: 9 }), '确认删除记录']),
+                    h('button', {
+                      key: 'p', type: 'button', style: C.dangerBtn,
+                      title: '记录与 outputDir/<任务 ID> 一起删除，不可恢复',
+                      onClick: () => { setConfirming(null); onDelete(job.id, true) },
+                    }, [h(Icon, { key: 'i', name: 'trash', size: 9 }), '连产物一起删']),
+                    h('button', {
+                      key: 'c', type: 'button', style: { ...C.button, padding: '3px 7px', fontSize: 10 },
+                      onClick: () => setConfirming(null),
+                    }, '取消'),
                   ])
                 : null,
             ])
@@ -933,11 +1249,22 @@ window.__ModuleLoader__.load({
       const [promptBusy, setPromptBusy] = useState(false)
       const [runBusy, setRunBusy] = useState(false)
       const [runError, setRunError] = useState('')
+      // 提示词库（用户自存的多套提示词，全局一库）与预设图库（收藏的原图目录）
+      const [promptLib, setPromptLib] = useState(null)
+      const [promptLibBusy, setPromptLibBusy] = useState(false)
+      const [promptLibOpen, setPromptLibOpen] = useState(false)
+      const [presets, setPresets] = useState(null)
       const [lightbox, setLightbox] = useState(null)
       const [form, setForm] = useState({
         mode: 'batch', input: '', image: '', start: 1, count: 3, palette: 'blue',
         reuse: false, seed: 20261206, maxPixels: null, prompt: '',
       })
+      // 切色系时要判断「用户是否已自定义提示词」，但 loadPrompt 不能依赖 form.prompt
+      // （否则每敲一个字都会重建回调、触发 effect 重新拉默认值）；用 ref 读最新值。
+      const formRef = useRef(form)
+      const prevDefaultPrompt = useRef('')
+      const lastPromptSlug = useRef('')
+      useEffect(() => { formRef.current = form }, [form])
 
       const showAlert = useCallback((type, title, detail = '', autoMs = 0) => {
         setAlert({ type, title, detail })
@@ -976,6 +1303,160 @@ window.__ModuleLoader__.load({
         } catch { /* 轮询失败不打扰 */ }
       }, [])
 
+      const refreshPromptLib = useCallback(async () => {
+        setPromptLibBusy(true)
+        try {
+          const value = await api.get('pcb/prompts')
+          setPromptLib({ revision: value.revision, prompts: value.prompts ?? [] })
+        } catch (error) {
+          showAlert('error', '读取提示词库失败', error.message)
+        } finally {
+          setPromptLibBusy(false)
+        }
+      }, [showAlert])
+
+      const refreshPresets = useCallback(async () => {
+        try {
+          const value = await api.get('pcb/presets')
+          setPresets({ revision: value.revision, presets: value.presets ?? [] })
+        } catch (error) {
+          showAlert('error', '读取预设图库失败', error.message)
+        }
+      }, [showAlert])
+
+      // 在资源管理器中打开目录 / 显示文件（后端对文件只做「选中」，绝不执行）
+      const openLocation = useCallback(async (path, select) => {
+        const target = String(path ?? '').trim()
+        if (target === '') {
+          showAlert('warning', '路径为空', '先选择或填写一个目录 / 图片路径。')
+          return
+        }
+        try {
+          await api.post('pcb/open', { path: target, select: select === true })
+          showAlert('success', select === true ? '已在资源管理器中显示' : '已打开文件夹', target, 2000)
+        } catch (error) {
+          showAlert('error', '打开失败', error.message)
+        }
+      }, [showAlert])
+
+      // 预设图库整体提交（只回传服务端认的三个字段，exists 由服务端重新探测）
+      const writePresets = useCallback(async (nextList, successTitle, successDetail = '') => {
+        try {
+          const next = await api.put('pcb/presets', {
+            presets: nextList,
+            expectedRevision: presets?.revision ?? 0,
+          })
+          setPresets({ revision: next.revision, presets: next.presets ?? [] })
+          if (successTitle) showAlert('success', successTitle, successDetail, 2600)
+          return true
+        } catch (error) {
+          if (error.code === 'revision_conflict') {
+            showAlert('error', '保存冲突（409）', '预设图库在别处被改过，已重新加载，请再试一次。')
+            await refreshPresets()
+          } else {
+            showAlert('error', '预设保存失败', error.message)
+          }
+          return false
+        }
+      }, [presets, refreshPresets, showAlert])
+
+      const savePreset = useCallback(async (path) => {
+        const target = String(path ?? '').trim()
+        if (target === '') {
+          showAlert('warning', '原图目录为空', '先在「原图目录」里填一个路径，再存为预设。')
+          return
+        }
+        const list = presets?.presets ?? []
+        const normalized = (value) => String(value ?? '').replace(/[\\/]+$/, '').toLowerCase()
+        if (list.some((p) => normalized(p.path) === normalized(target))) {
+          showAlert('warning', '该目录已在预设里', target, 2500)
+          return
+        }
+        const defaultName = target.split(/[\\/]/).filter(Boolean).pop() ?? target
+        const typed = window.prompt('预设名称（收藏这个原图目录）', defaultName)
+        if (!typed) return
+        const name = [...String(typed).trim()].slice(0, 60).join('')
+        if (name === '') return
+        await writePresets(
+          [...list.map((p) => ({ id: p.id, name: p.name, path: p.path })), { name, path: target }],
+          `已收藏预设「${name}」`,
+          target,
+        )
+      }, [presets, writePresets, showAlert])
+
+      const deletePreset = useCallback(async (id) => {
+        const list = presets?.presets ?? []
+        const target = list.find((p) => p.id === id)
+        if (!target) return
+        await writePresets(
+          list.filter((p) => p.id !== id).map((p) => ({ id: p.id, name: p.name, path: p.path })),
+          `已删除预设「${target.name}」`,
+        )
+      }, [presets, writePresets])
+
+      // 提示词库整体提交（新增 / 改名 / 删除都走它，和 /pcb/palettes 同一模式）
+      const writePromptLib = useCallback(async (nextList, successTitle) => {
+        try {
+          const next = await api.put('pcb/prompts', {
+            prompts: nextList,
+            expectedRevision: promptLib?.revision ?? 0,
+          })
+          setPromptLib({ revision: next.revision, prompts: next.prompts ?? [] })
+          if (successTitle) showAlert('success', successTitle, '', 2600)
+          return true
+        } catch (error) {
+          if (error.code === 'revision_conflict') {
+            showAlert('error', '保存冲突（409）', '提示词库在别处被改过，已重新加载，请再试一次。')
+            await refreshPromptLib()
+          } else {
+            showAlert('error', '提示词库保存失败', error.message)
+          }
+          return false
+        }
+      }, [promptLib, refreshPromptLib, showAlert])
+
+      /** 新增（id 省略）或覆盖（给 id）一条提示词。 */
+      const savePromptEntry = useCallback(async ({ id, name, palette, text: body } = {}) => {
+        const list = promptLib?.prompts ?? []
+        const entryName = [...String(name ?? '').trim()].slice(0, 80).join('')
+        const content = String(body ?? '')
+        if (entryName === '') {
+          showAlert('warning', '名称不能为空', '先给这条提示词起个名字。')
+          return false
+        }
+        if (content.trim() === '') {
+          showAlert('warning', '提示词内容为空', '当前没有可保存的内容：先在「提示词配置」文本框里写或改一段提示词。')
+          return false
+        }
+        if ([...content].length > 20000) {
+          showAlert('warning', '提示词过长', '单条提示词最多 20000 个字符（后端校验）。')
+          return false
+        }
+        const existing = id ? list.find((p) => p.id === id) : null
+        const next = existing
+          ? list.map((p) => (p.id === existing.id
+              ? { ...p, name: entryName, palette: String(palette ?? ''), text: content }
+              : p))
+          : [...list, {
+              id: `p-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+              name: entryName,
+              palette: String(palette ?? ''),
+              text: content,
+            }]
+        return writePromptLib(next, existing ? `已覆盖提示词「${entryName}」` : `已新增提示词「${entryName}」`)
+      }, [promptLib, writePromptLib, showAlert])
+
+      const deletePromptEntry = useCallback(async (id) => {
+        const list = promptLib?.prompts ?? []
+        const target = list.find((p) => p.id === id)
+        if (!target) return
+        await writePromptLib(list.filter((p) => p.id !== id), `已删除提示词「${target.name}」`)
+      }, [promptLib, writePromptLib])
+
+      const applyPrompt = useCallback((value) => {
+        setForm((prev) => ({ ...prev, prompt: String(value ?? '') }))
+      }, [])
+
       useEffect(() => {
         void refreshHealth(); void refreshPalettes(); void refreshJobs()
         const timer = setInterval(() => { void refreshHealth(); void refreshJobs() }, 5000)
@@ -999,14 +1480,32 @@ window.__ModuleLoader__.load({
         return () => { alive = false; clearInterval(timer) }
       }, [selectedJob?.id])
 
-      // 提示词：按色系加载
-      const loadPrompt = useCallback(async (slug) => {
+      // 提示词：按色系加载默认值
+      //
+      // P1-7 修复：切色系不再静默清空用户已输入的提示词。
+      //   - 文本框为空、或内容仍等于「上一色系的默认值」→ 清空，直接显示新色系默认值；
+      //   - 用户改过 → 保留内容并提示（「恢复默认」传 { force: true } 强制清空）。
+      // 同一色系重复调用直接跳过（选择器 onChange 与 palette effect 会各触发一次）。
+      const loadPrompt = useCallback(async (slug, options) => {
+        const force = options?.force === true
+        if (!force && lastPromptSlug.current === slug) return
+        lastPromptSlug.current = slug
         setPromptBusy(true)
         try {
           const value = await api.get(`pcb/prompt?palette=${slug}`)
-          setPrompt(value.prompt ?? '')
-          setForm((prev) => ({ ...prev, prompt: '' }))
+          const nextDefault = value.prompt ?? ''
+          const lastDefault = prevDefaultPrompt.current
+          prevDefaultPrompt.current = nextDefault
+          setPrompt(nextDefault)
+          const current = formRef.current.prompt
+          const untouched = !current || String(current).trim() === '' || (lastDefault !== '' && current === lastDefault)
+          if (force || untouched) {
+            setForm((prev) => (prev.prompt === '' ? prev : { ...prev, prompt: '' }))
+          } else {
+            showAlert('warning', '已保留自定义提示词', `切换到色系「${slug}」后仍沿用你编辑过的提示词；点「恢复默认」可载入该色系默认值。`)
+          }
         } catch (error) {
+          lastPromptSlug.current = ''
           showAlert('error', '读取提示词失败', error.message)
         } finally {
           setPromptBusy(false)
@@ -1014,6 +1513,17 @@ window.__ModuleLoader__.load({
       }, [showAlert])
 
       useEffect(() => { void loadPrompt(form.palette) }, [form.palette, loadPrompt])
+
+      // 提示词库 / 预设图库：首次进「生成参数」才拉（和 workflows 同一套懒加载）
+      useEffect(() => {
+        if (pane !== 'params' || promptLib) return
+        void refreshPromptLib()
+      }, [pane, promptLib, refreshPromptLib])
+
+      useEffect(() => {
+        if (pane !== 'params' || presets) return
+        void refreshPresets()
+      }, [pane, presets, refreshPresets])
 
       // 工作流
       useEffect(() => {
@@ -1095,12 +1605,18 @@ window.__ModuleLoader__.load({
         setTimeout(() => setCopied(''), 1500)
       }, [])
 
-      const run = useCallback(async () => {
+      // 启动任务。可选 overrides 覆盖表单字段（预设图库的 ▶ 用它「用该目录立即开跑」）。
+      // 防御：如果被直接塞进 onClick，React 会传事件对象进来，这里只认纯对象。
+      const run = useCallback(async (rawOverrides) => {
+        const overrides = rawOverrides && typeof rawOverrides === 'object'
+          && !Array.isArray(rawOverrides) && typeof rawOverrides.nativeEvent === 'undefined'
+          ? rawOverrides
+          : null
         setRunBusy(true)
         setRunError('')
         try {
-          const payload = { ...form }
-          if (!payload.prompt || payload.prompt.trim() === '') delete payload.prompt
+          const payload = { ...form, ...(overrides ?? {}) }
+          if (!payload.prompt || String(payload.prompt).trim() === '') delete payload.prompt
           const value = await api.post('pcb/run', payload)
           showAlert('success', `任务已启动 #${value.jobId}`, value.reused ? '命中已有任务（幂等）' : '', 3500)
           setSelectedJob({ id: value.jobId, status: value.status, outDir: value.outDir, stats: value.stats, items: value.items })
@@ -1113,6 +1629,18 @@ window.__ModuleLoader__.load({
           setRunBusy(false)
         }
       }, [form, refreshJobs, showAlert])
+
+      // 删除任务记录：默认只删记录，purge = true 连 outputDir/<任务 ID> 一起删
+      const deleteJob = useCallback(async (jobId, purge) => {
+        try {
+          await api.del(`pcb/jobs/${encodeURIComponent(jobId)}${purge ? '?purge=1' : ''}`)
+          showAlert('success', `已删除任务 #${jobId}`, purge ? '任务记录与产物目录都已删除' : '只删了任务记录，产物目录保留', 3000)
+          if (selectedJob?.id === jobId) { setSelectedJob(null); setLogTail([]) }
+          await refreshJobs()
+        } catch (error) {
+          showAlert('error', '删除失败', error.message)
+        }
+      }, [refreshJobs, selectedJob?.id, showAlert])
 
       const cancelJob = useCallback(async (jobId) => {
         try {
@@ -1177,16 +1705,29 @@ window.__ModuleLoader__.load({
         pane === 'params' ? h(ParamsPane, {
           key: 'g', form, setForm, palettes, prompt, promptBusy, promptState,
           onLoadPrompt: loadPrompt,
-          onResetPrompt: () => { setForm((prev) => ({ ...prev, prompt: '' })); void loadPrompt(form.palette) },
+          onResetPrompt: () => {
+            setForm((prev) => ({ ...prev, prompt: '' }))
+            void loadPrompt(form.palette, { force: true })
+          },
           onRun: run, runBusy, runError, activeJob,
           workflows, workflowId, setWorkflowId,
           brandOn,
           onOpenComfy: () => window.open('http://127.0.0.1:8188', '_blank', 'noopener'),
+          promptLib, promptLibBusy, promptLibOpen, setPromptLibOpen,
+          onPromptLibSave: savePromptEntry,
+          onPromptLibDelete: deletePromptEntry,
+          onPromptLibApply: applyPrompt,
+          presets,
+          onOpenDir: (path) => openLocation(path, false),
+          onSavePreset: savePreset,
+          onDeletePreset: deletePreset,
+          onRunWith: run,
         }) : null,
         pane === 'gallery' ? h(GalleryPane, {
           key: 'ga', kind: galleryKind, setKind: setGalleryKind, gallery,
           palettes, jobs, paletteFilter: galleryPalette, setPaletteFilter: setGalleryPalette, loading: galleryLoading,
           onOpen: (payload) => setLightbox(payload),
+          onOpenLocation: openLocation,
         }) : null,
         pane === 'runs' ? h(RunsPane, {
           key: 'r', jobs, selected: selectedJob, logTail, onSelect: (id) => {
@@ -1194,6 +1735,8 @@ window.__ModuleLoader__.load({
             setSelectedJob(job)
           },
           onCancel: cancelJob, onRefresh: refreshJobs,
+          onNew: () => setPane('params'),
+          onDelete: deleteJob,
         }) : null,
         h('div', { key: 'foot', style: C.footer }, [
           h('span', { key: 'comfy', style: { display: 'inline-flex', alignItems: 'center', gap: 4 } }, [
@@ -1214,7 +1757,7 @@ window.__ModuleLoader__.load({
             key: 'img', src: fileUrl(lightbox.files[lightbox.index]?.path ?? lightbox.files[0].path),
             style: C.lightboxImg, alt: lightbox.title,
           }),
-          h('div', { key: 'cap', style: { display: 'flex', alignItems: 'center', gap: 8 } }, [
+          h('div', { key: 'cap', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' } }, [
             h('span', { key: 't', style: { color: '#fff', fontSize: 12, fontFamily: 'monospace' } }, lightbox.title),
             h('span', { key: 'i', style: { color: 'rgba(255,255,255,.7)', fontSize: 11 } }, `${lightbox.index + 1}/${lightbox.files.length}`),
             ...lightbox.files.map((file, idx) => h('button', {
@@ -1222,6 +1765,20 @@ window.__ModuleLoader__.load({
               style: { border: '1px solid rgba(255,255,255,.35)', background: 'transparent', color: '#fff', borderRadius: 5, padding: '2px 6px', fontSize: 10, cursor: 'pointer', opacity: idx === lightbox.index ? 1 : 0.55 },
               onClick: (e) => { e.stopPropagation(); setLightbox({ ...lightbox, index: idx }) },
             }, file.name.replace(/^\d+_/, '').replace(/\.png$/, ''))),
+            h('button', {
+              key: 'open', type: 'button',
+              style: {
+                border: '1px solid rgba(255,255,255,.35)', background: 'rgba(0,0,0,.35)', color: '#fff',
+                borderRadius: 5, padding: '2px 6px', fontSize: 10, cursor: 'pointer',
+                display: 'inline-flex', alignItems: 'center', gap: 3,
+              },
+              title: '在资源管理器中显示这个文件',
+              onClick: (e) => {
+                e.stopPropagation()
+                const current = lightbox.files[lightbox.index] ?? lightbox.files[0]
+                if (current) void openLocation(current.path, true)
+              },
+            }, [h(Icon, { key: 'i', name: 'folder', size: 10 }), '在资源管理器中显示']),
           ]),
         ]) : null,
       ])

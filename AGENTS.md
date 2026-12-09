@@ -304,6 +304,7 @@ stateDir/presets.json     收藏的固定图库目录
 
 | commit | 内容 |
 |---|---|
+| （本次 2） | 仓库转公开后的脱敏：`C:\Users\<用户名>` → `%USERPROFILE%` / `<你的用户名>`（docs 4 个文件 8 处）、`eda_adapter.DEFAULT_EASYEDA_BIN` 改用 `Path.home()`（行为等价）、`dsh-plugin/lib/config.js` 的 DEFAULTS 改为基于 cwd 推导（不含机器路径）、`dsh-plugin/docs/API.md` 与 README/DETAIL 的示例路径换成占位符；版本 1.3.1、插件 0.1.1 |
 | （本次） | README 重写：整体框架 / 设备支持矩阵 / 部署流程 / 容量预算 / 9 张界面截图（`docs/images/ui/`）/ 端到端演示（`docs/images/demo/`）；版本号 1.0.0 → 1.3.0；`.gitignore` 加 `dist/` `build/` `*.egg-info/`；首发 Releases（源码包 + wheel/sdist + 插件 bundle + 演示产物） |
 | `cd344b6` | 修提示词/预设/色系「写入无反应」：`window.prompt` 在 Electron 里返回 null，三处全改内联输入；「覆盖」改用文本框当前内容 |
 | `734692c` | 单张图片来源：拖入 / 粘贴 / 选文件 / 从图库选；Desktop 走 `__DSH_HOST_PATHS__.pathFor` 零副本，浏览器与剪贴板截图兜底 `POST /pcb/import` |

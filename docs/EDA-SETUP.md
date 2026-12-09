@@ -88,7 +88,7 @@ EasyEDA 自己的 `E:\lceda-pro\debug.log` 里只有 GPU/DNS/SSL 噪声，没有
 `Run API Gateway` 扩展。它连的是 **`easyeda-api` skill 的 bridge server**：
 
 ```
-C:\Users\24628\.dsh\skills\easyeda-api\scripts\bridge-server.mjs
+C:\Users\<你的用户名>\.dsh\skills\easyeda-api\scripts\bridge-server.mjs
 端口 49620-49629，SERVICE_ID = "easyeda-bridge"
 ```
 

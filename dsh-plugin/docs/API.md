@@ -37,7 +37,7 @@
 ```json
 {
   "mode": "batch",          // batch | one
-  "input": "D:\\Pictures\\二",
+  "input": "D:\\Pictures\\你的原图目录",
   "image": "",              // mode=one 时必填
   "start": 1,
   "count": 3,
@@ -76,7 +76,7 @@
 ```json
 {
   "expectedRevision": 0,
-  "presets": [{ "id": "d-m0abcxyz", "name": "立创参考图", "path": "D:\\Pictures\\二" }]
+  "presets": [{ "id": "d-m0abcxyz", "name": "立创参考图", "path": "D:\\Pictures\\你的原图目录" }]
 }
 ```
 
@@ -104,7 +104,7 @@ X-PCB-Filename: <encodeURIComponent(原文件名)>   # 可选
 ## `POST /pcb/open` 参数
 
 ```json
-{ "path": "D:\\Pictures\\二\\job_xxx\\01_x\\00_转换图.png", "select": true }
+{ "path": "D:\\Pictures\\你的原图目录\\job_xxx\\01_x\\00_转换图.png", "select": true }
 ```
 
 - 路径过路径守卫（不限定扩展名），不存在 → 404 `not_found`。

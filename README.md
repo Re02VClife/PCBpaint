@@ -768,9 +768,9 @@ projects/project_002/
 
 | 资产 | 内容 | 用法 |
 |---|---|---|
-| `PCBpaint-1.3.0-source.zip` | 完整源码快照（含 `workflows/` `palettes/` `config.yaml` `docs/`） | 解压即用，配 `.venv` 后按第 4 章走 |
-| `pcb_art_automation-1.3.0-py3-none-any.whl` | Python 包（含 `pcb-art` / `pcb-paint` 命令） | `pip install <whl>` |
-| `pcb_art_automation-1.3.0.tar.gz` | 源码包 | `pip install <tar.gz>` |
+| `PCBpaint-1.3.1-source.zip` | 完整源码快照（含 `workflows/` `palettes/` `config.yaml` `docs/`） | 解压即用，配 `.venv` 后按第 4 章走 |
+| `pcb_art_automation-1.3.1-py3-none-any.whl` | Python 包（含 `pcb-art` / `pcb-paint` 命令） | `pip install <whl>` |
+| `pcb_art_automation-1.3.1.tar.gz` | 源码包 | `pip install <tar.gz>` |
 | `dsh-pcb-paint-0.1.0.zip` | DSH 插件 bundle（30 个文件，76 KB） | `plugin_manager install_bundle` 指向解压目录 |
 | `demo-03-liz-4png.zip` | 演示产物：4 个 PNG + 生成稿 + 实际提示词 | 直接看分层结果 |
 
@@ -780,7 +780,7 @@ projects/project_002/
 
 ```powershell
 py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install pcb_art_automation-1.3.0-py3-none-any.whl
+.\.venv\Scripts\python.exe -m pip install pcb_art_automation-1.3.1-py3-none-any.whl
 
 # wheel 只含 Python 包，config.yaml 与 workflows/ 要自己备，用 -c 显式指定
 .\.venv\Scripts\python.exe -m pcb_art -c .\config.yaml doctor

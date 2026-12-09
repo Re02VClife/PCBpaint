@@ -152,8 +152,7 @@ await eda.pcb_ManufactureData.getGerberFile('pcbart_test')
 现在走的是 **EasyEDA 自带的 `Run API Gateway` 扩展 + `easyeda-api` skill 的 bridge**：
 
 ```
-C:\Users\24628\.dsh\skills\easyeda-api\scripts\bridge-server.mjs
-端口 49620-49629，SERVICE_ID = "easyeda-bridge"
+C:\Users\<你的用户名>\.dsh\skills\easyeda-api\scripts\bridge-server.mjs
 POST http://127.0.0.1:49620/execute  {"code": "<js>"}  ->  {"success":true,"result":...}
 ```
 
@@ -424,18 +423,18 @@ python -m pcb_art gates -p project_002               # 汇总 A–D + 出报告
   **5=顶层阻焊开窗** 6=底层阻焊开窗 11=板框
 - 当前打开的工程：`测试‘`（注意是**左单引号 U+2018**，不是 ASCII 撇号），
   PCB uuid `bddccb8520c9b402`，2D 标签 doctype=3，3D 预览标签 doctype=15
-- `easyeda` CLI v1.22.0（`C:\Users\24628\.local\bin\easyeda.exe`）——**只用于查离线 API 索引**
+- `easyeda` CLI v1.22.0（`%USERPROFILE%\.local\bin\easyeda.exe`）——**只用于查离线 API 索引**
   （`easyeda api show pcb_Document`），它的执行通道不可用
 - API 参考（比 CLI 快，直接读文件）：
-  `C:\Users\24628\.dsh\skills\easyeda-api\references\_quick-reference.md`
+  `C:\Users\<你的用户名>\.dsh\skills\easyeda-api\references\_quick-reference.md`
   和 `references/classes/*.md`
-- bridge：`C:\Users\24628\.dsh\skills\easyeda-api\scripts\bridge-server.mjs`，端口 49620
+- bridge：`C:\Users\<你的用户名>\.dsh\skills\easyeda-api\scripts\bridge-server.mjs`，端口 49620
 - 启动 bridge：
   ```powershell
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = "C:\Program Files\nodejs\node.exe"
   $psi.Arguments = "scripts\bridge-server.mjs"
-  $psi.WorkingDirectory = "C:\Users\24628\.dsh\skills\easyeda-api"
+  $psi.WorkingDirectory = "C:\Users\<你的用户名>\.dsh\skills\easyeda-api"
   $psi.UseShellExecute = $true; $psi.WindowStyle = "Hidden"
   [System.Diagnostics.Process]::Start($psi)
   ```

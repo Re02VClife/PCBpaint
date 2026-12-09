@@ -1,7 +1,7 @@
 """批量风格试跑：同一套提示词模板跑多张参考图，各自出图 + 分层 + 合成图。
 
     python scripts/style_test.py
-    python scripts/style_test.py --ref "D:\\Pictures\\番\\xxx.jpg" ...
+    python scripts/style_test.py --ref "<图片目录>\\xxx.jpg" ...
 
 输出到 ``tmp/style_test/<序号>_<图名>/``，并在末尾拼一张对比图
 ``tmp/style_test/contact_sheet.png``。

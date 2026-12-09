@@ -35,7 +35,7 @@ Python `--jsonl` 每行：
 ## 依赖
 
 - ComfyUI：`http://127.0.0.1:8188`（Qwen-Image 2.1）
-- Python：`D:\vscode\PCBpaint\.venv\Scripts\python.exe`，`python -m pcb_paint` 可用
+- Python：`<仓库根>\.venv\Scripts\python.exe`，`python -m pcb_paint` 可用
 - 色号库：`<projectDir>/palettes/pcb_colors.json`
 
 ## 限制

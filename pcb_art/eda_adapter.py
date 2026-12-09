@@ -59,8 +59,8 @@ MM_PER_MIL: float = 25.4 / 1000.0
 #: 「JLCPCB silk minimum ≈ 6 mil」，也是 `--min-line-width` 的默认值。
 JLCPCB_SILK_MIN_MIL: float = 6.0
 
-#: 默认的 CLI 可执行文件位置（本机实测路径）。可用环境变量 EASYEDA_BIN 覆盖。
-DEFAULT_EASYEDA_BIN = r"C:\Users\24628\.local\bin\easyeda.exe"
+#: 默认的 CLI 可执行文件位置（用户目录下的 easyeda CLI）。可用环境变量 EASYEDA_BIN 覆盖。
+DEFAULT_EASYEDA_BIN = str(Path.home() / ".local" / "bin" / "easyeda.exe")
 
 #: action 目录（`easyeda actions` 的落盘副本，由 tmp/eda_probe/dump_actions.py 生成）
 ACTIONS_CATALOG_PATH = REPO_ROOT / "docs" / "easyeda-actions.json"

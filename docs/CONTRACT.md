@@ -178,7 +178,7 @@ def generate_layers(image: Path, out_dir: Path, options: PipelineOptions, *,
 
 ## C. `eda_adapter.py`（easyeda-agent）
 
-执行通道：**一律通过 `easyeda` CLI（`C:\Users\24628\.local\bin\easyeda.exe`）**
+执行通道：**一律通过 `easyeda` CLI（`%USERPROFILE%\.local\bin\easyeda.exe`）**
 子进程调用 typed action，禁止任何 JS 注入。核心封装：
 
 ```python

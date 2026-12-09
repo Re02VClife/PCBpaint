@@ -1,11 +1,16 @@
 /** 配置解析：所有路径在这里解析成唯一绝对路径，插件内不再二次拼接。 */
 import { isAbsolute, join, normalize, resolve } from 'node:path'
 
+// 兜底默认值：只在 cordis.patch.yml 没给该字段时生效。
+// 都基于当前工作目录推导，不含任何机器专属路径——换机器不用改这里，改 patch 那一层。
+const CWD = process.cwd()
+const IS_WIN = process.platform === 'win32'
+
 const DEFAULTS = {
-  pythonExe: 'D:\\vscode\\PCBpaint\\.venv\\Scripts\\python.exe',
-  projectDir: 'D:\\vscode\\PCBpaint',
-  inputDir: 'D:\\Pictures\\二',
-  outputDir: 'D:\\Pictures\\二\\_PCB成品',
+  pythonExe: join(CWD, '.venv', IS_WIN ? 'Scripts' : 'bin', IS_WIN ? 'python.exe' : 'python'),
+  projectDir: CWD,
+  inputDir: join(CWD, 'samples'),
+  outputDir: join(CWD, 'out'),
   comfyUrl: 'http://127.0.0.1:8188',
   allowRoots: [],
   stateDir: '',

@@ -5,7 +5,7 @@ DSH 右侧栏插件：编辑 PCB 工艺色号库、批量把插画转成 PCB 艺
 ## 安装
 
 1. 确认 `cordis.patch.yml` 里的路径指向本机：
-   - `pythonExe`：`D:\vscode\PCBpaint\.venv\Scripts\python.exe`
+   - `pythonExe`：`<仓库根>\.venv\Scripts\python.exe`
    - `projectDir`：本仓库根
    - `inputDir` / `outputDir`：原图与成品目录
    - `allowRoots`：允许访问的根目录

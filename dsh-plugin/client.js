@@ -327,9 +327,16 @@ window.__ModuleLoader__.load({
       thumbCard: { border: `1px solid ${border}`, background: surface, borderRadius: 9, overflow: 'hidden', cursor: 'pointer', display: 'flex', flexDirection: 'column' },
       // 预览图跟随原图纵横比完整展示（不裁切）；maxHeight 防止超长竖图把一屏顶满
       thumb: { width: '100%', height: 'auto', maxHeight: '62vh', objectFit: 'contain', display: 'block', background: base },
-      // 图库网格：原图/生成图每格 ≥180px，成品 4 件套每格 ≥150px，都是 auto-fill 自动加列
+      // 图库网格：原图/生成图每格 ≥180px（auto-fill，数量多时自动加列）
       thumbGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(180px, 100%), 1fr))', gap: 8, alignItems: 'start' },
-      groupGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(150px, 100%), 1fr))', gap: 8, alignItems: 'start' },
+      // 成品 4 件套用 auto-fit（不是 auto-fill）：一组固定只有 4 张，auto-fill 会铺出十几列空轨道、
+      // 图片挤在左边一坨，窗口拉宽后右边大片空缺。auto-fit 折叠空列，4 张正好铺满整行、图随宽度变大。
+      // maxWidth 兜住极端宽屏（>1600px）不让单张变巨无霸，超出后内容居中。
+      groupGrid: {
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(min(150px, 100%), 1fr))',
+        gap: 8, alignItems: 'start', width: '100%', maxWidth: 1600, margin: '0 auto',
+      },
       thumbFoot: { padding: '5px 6px', display: 'flex', flexDirection: 'column', gap: 2 },
       lightbox: { position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,.78)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 10, padding: 20 },
       lightboxImg: { maxWidth: '92vw', maxHeight: '78vh', objectFit: 'contain', borderRadius: 8, background: '#000' },

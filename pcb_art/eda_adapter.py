@@ -1590,13 +1590,25 @@ class EDAAdapter:
         counter: int,
         warnings: list[str],
     ) -> int:
-        """铜层：填充区域一次只吃一条简单多边形 → 每个连通块一个 task。"""
+        """铜层：填充区域一次只吃一条简单多边形 → 每个连通块一个 task。
+
+        ``fill.create`` 的 ``--points`` 只接受**单环**，孔洞无法表达，会被铜填实。
+        实测 project_002 的孔面积占该层 14.5%（紫）/ 20.2%（金）——这是真实的还原
+        损失，但不阻断流程：只在 warnings 里如实记录面积占比，供人工决定是否在
+        EDA 侧挖空。
+
+        试过用 shapely 把带孔环切成无孔块（形状守恒），但三角化对复杂轮廓会产生
+        上千块/环（170 个外环 → 1.8 万 task），写板不可用，已放弃。
+        """
         outers, holes = parsed.classify()
         if holes:
+            outer_area = sum(r.area for r in outers)
+            hole_area = sum(r.area for r in holes)
+            ratio = (hole_area / outer_area * 100.0) if outer_area else 0.0
             warnings.append(
-                f"{mfg.target}：有 {len(holes)} 个孔洞轮廓无法用 pcb.fill.create 表达"
-                "（该 action 的 --points 只接受单环简单多边形）。"
-                "孔洞区域会被铜填满，需人工在 EDA 里挖空或改用多段轮廓。"
+                f"{mfg.target}：{len(holes)} 个孔洞轮廓无法用 pcb.fill.create 表达"
+                f"（单环限制），孔面积占该层 {ratio:.1f}%，已按实心填充。"
+                "需要保留孔洞时在 EDA 里人工挖空，或改用丝印层表达。"
             )
         overlaps = parsed.overlaps()
         if overlaps:

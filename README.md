@@ -828,4 +828,4 @@ py -3.11 -m venv .venv
 
 ## 许可
 
-MIT
+[MIT](LICENSE) © 2026 Re02VClife

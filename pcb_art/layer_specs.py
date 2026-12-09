@@ -127,10 +127,26 @@ LAYER_SPECS: dict[str, LayerSpec] = {
         morphology="negative",
         notes="负空间不落层。它是布尔运算依据：由它反推铜层挖空与丝印留白。",
     ),
+    "substrate": LayerSpec(
+        key="substrate",
+        name="substrate_exposed",
+        kind="negative",
+        color="#AEAE67",
+        role="基材：阻焊开窗但未铺铜时露出的板料（橄榄绿 FR4）",
+        manufacturing=None,
+        layer_id=None,
+        action=None,
+        supported=False,
+        merges_into=None,
+        morphology="negative",
+        notes="物理上 = 无铜 + 阻焊开窗。开窗当前工具链无接口，所以本层**只作"
+              "视觉层与分层产物**，不落任何制造层；它的像素从负空间里让出来，"
+              "与 black_purple 互斥。",
+    ),
 }
 
 #: 视觉层输出顺序（也是 manifest.layers 的顺序）
-VISUAL_ORDER: tuple[str, ...] = ("white", "gold", "red_purple", "black_purple")
+VISUAL_ORDER: tuple[str, ...] = ("white", "gold", "red_purple", "black_purple", "substrate")
 
 
 # --------------------------------------------------------------------------

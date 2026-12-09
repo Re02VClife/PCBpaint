@@ -275,6 +275,7 @@ def build_layer_masks(
     # ---- 未归类 / 未知分类 → 负空间 ----
     covered = (
         visual["white"] | visual["gold"] | visual["red_purple"] | visual["black_purple"]
+        | visual.get("substrate", np.zeros((h, w), dtype=bool))
     )
     uncovered = ~covered
     n_uncovered = int(np.count_nonzero(uncovered))
@@ -349,12 +350,15 @@ def enforce_negative_space(visual: dict[str, np.ndarray]) -> dict[str, np.ndarra
     gold = masks.get("gold", zero)
     red = masks.get("red_purple", zero)
     black = masks.get("black_purple", zero)
+    #: 基材也是"无墨"的负空间，但它优先于 black_purple（开窗盖在阻焊上）
+    substrate = masks.get("substrate", zero)
 
     white_out = white
     gold_out = gold & ~white_out
     red_out = red & ~(white_out | gold_out)
     covered = white_out | gold_out | red_out
-    black_out = black & ~covered
+    substrate_out = substrate & ~covered
+    black_out = black & ~(covered | substrate_out)
 
     resolved = int(white.sum() + gold.sum() + red.sum() + black.sum()) - int(
         white_out.sum() + gold_out.sum() + red_out.sum() + black_out.sum()
@@ -367,7 +371,13 @@ def enforce_negative_space(visual: dict[str, np.ndarray]) -> dict[str, np.ndarra
         "gold": gold_out.copy(),
         "red_purple": red_out.copy(),
         "black_purple": black_out.copy(),
+        "substrate": substrate_out.copy(),
     }
+    # VISUAL_ORDER 是下游遍历的依据，缺键必须补空而不是漏掉（pipeline 会按
+    # 顺序逐个取 mask；缺键会让那一层直接消失，而且不报错）。
+    for key in layer_specs.VISUAL_ORDER:
+        if key not in out:
+            out[key] = zero.copy()
     # 不认识的键原样保留（只布尔化），避免上游扩展字段时被静默丢弃
     for key, value in masks.items():
         if key not in out:

@@ -31,6 +31,7 @@ FILES = {
     "silk": "white_silkscreen.png",
     "copper": "purple_top_art.png",
     "gold": "gold_exposed_copper.png",
+    "substrate": "substrate_exposed.png",
 }
 
 
@@ -147,7 +148,7 @@ def write_layer(
 
 
 def render_outputs(layer_dir: Path, palette: PcbPalette, out_dir: Path) -> dict[str, Any]:
-    """把 pipeline 的三层蒙版按色号渲染成 4 张成品 PNG。"""
+    """把 pipeline 的视觉层蒙版按色号渲染成 5 张成品 PNG。"""
     masks = {k: _alpha(layer_dir / v) for k, v in FILES.items()}
     h, w = masks["silk"].shape
     copper = masks["copper"] | masks["gold"]
@@ -155,6 +156,7 @@ def render_outputs(layer_dir: Path, palette: PcbPalette, out_dir: Path) -> dict[
 
     canvas = np.zeros((h, w, 3), dtype=np.uint8)
     canvas[:, :] = hex_rgb(colors["base"])
+    canvas[masks["substrate"]] = hex_rgb(colors["substrate"])
     canvas[copper] = hex_rgb(colors["copper"])
     canvas[masks["gold"]] = hex_rgb(colors["gold"])
     canvas[masks["silk"]] = hex_rgb(colors["silk"])
@@ -163,6 +165,7 @@ def render_outputs(layer_dir: Path, palette: PcbPalette, out_dir: Path) -> dict[
     write_layer(masks["silk"], colors["silk"], out_dir / "01_分层_丝印.png")
     write_layer(copper, colors["copper"], out_dir / "02_分层_铜.png")
     write_layer(masks["gold"], colors["gold"], out_dir / "03_分层_露铜.png")
+    write_layer(masks["substrate"], colors["substrate"], out_dir / "04_分层_基材.png")
 
     return {
         "canvas": [w, h],
@@ -171,11 +174,13 @@ def render_outputs(layer_dir: Path, palette: PcbPalette, out_dir: Path) -> dict[
             "copper_mask": round(float((copper & ~masks["gold"]).mean()), 4),
             "copper": round(float(masks["gold"].mean()), 4),
             "silk": round(float(masks["silk"].mean()), 4),
+            "substrate": round(float(masks["substrate"].mean()), 4),
         },
         "fragments": {
             "silk": _fragments(masks["silk"]),
             "copper": _fragments(copper),
             "gold": _fragments(masks["gold"]),
+            "substrate": _fragments(masks["substrate"]),
         },
     }
 

@@ -84,29 +84,38 @@ def test_render_outputs_writes_four_png(tmp_path: Path) -> None:
     write("white_silkscreen.png", silk)
     write("purple_top_art.png", copper & ~gold)
     write("gold_exposed_copper.png", gold)
+    # 第五层：基材（开窗无铜）。2026-12-10 起 render_outputs 要求它存在。
+    substrate = np.zeros((h, w), bool)
+    substrate[30:34, 18:24] = True
+    write("substrate_exposed.png", substrate)
 
     out = tmp_path / "out"
     out.mkdir()
     metrics = render_outputs(layer_dir, lib.get("blue"), out)
     assert metrics["canvas"] == [w, h]
-    for name in ("00_转换图.png", "01_分层_丝印.png", "02_分层_铜.png", "03_分层_露铜.png"):
+    for name in ("00_转换图.png", "01_分层_丝印.png", "02_分层_铜.png",
+                 "03_分层_露铜.png", "04_分层_基材.png"):
         assert (out / name).exists()
     arr = np.asarray(Image.open(out / "00_转换图.png").convert("RGB"))
     assert tuple(arr[3, 3]) == _rgb("#FFFFFF")      # 丝印
     assert tuple(arr[20, 20]) == _rgb("#0061BE")    # 铺铜阻焊
     assert tuple(arr[13, 9]) == _rgb("#E6BC4E")     # 裸铜
+    assert tuple(arr[31, 20]) == _rgb("#AEAE67")    # 基材
     assert tuple(arr[35, 2]) == _rgb("#002B6B")     # 板底
 
     # 分层必须是透明底：无墨迹处 alpha=0，不能被板底色填成实色
     silk_png = np.asarray(Image.open(out / "01_分层_丝印.png"))
     copper_png = np.asarray(Image.open(out / "02_分层_铜.png"))
     gold_png = np.asarray(Image.open(out / "03_分层_露铜.png"))
-    for name, png in (("丝印", silk_png), ("铜", copper_png), ("露铜", gold_png)):
+    substrate_png = np.asarray(Image.open(out / "04_分层_基材.png"))
+    for name, png in (("丝印", silk_png), ("铜", copper_png),
+                      ("露铜", gold_png), ("基材", substrate_png)):
         assert png.shape[-1] == 4, f"{name} 层应为 RGBA"
         assert png[35, 2][3] == 0, f"{name} 层板底处应透明"
     assert tuple(silk_png[3, 3]) == (*_rgb("#FFFFFF"), 255)
     assert tuple(copper_png[20, 20]) == (*_rgb("#0061BE"), 255)
     assert tuple(gold_png[13, 9]) == (*_rgb("#E6BC4E"), 255)
+    assert tuple(substrate_png[31, 20]) == (*_rgb("#AEAE67"), 255)
 
 
 def test_prompt_uses_card_colors(tmp_path: Path) -> None:

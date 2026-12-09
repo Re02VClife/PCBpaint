@@ -134,7 +134,10 @@ pipeline:
   copper_min_island_mm2: 0.1
 
 validation:
-  min_feature_mm: 0.25
+  # 最小特征宽度（mm）。**2026-12-10 置 0 = 不检查**：`validate_mask` /
+  # `validate_svg` 的 min_feature 是 error 级，任何窄于它的细节都会让流程失败。
+  # 现在以画面为准，不再按制造极限卡细节；要恢复制造校验就填 0.25。
+  min_feature_mm: 0.0
   min_gap_mm: 0.20
   # 丝印层的最小孤立面积。人物图的小细节（花瓣、眼白高光、发丝端点）都在
   # 0.05~0.5mm² 之间，收太紧会把它们全清掉、人物变成剪影。

@@ -1,6 +1,6 @@
 [project]
 name = "pcb-art-automation"
-version = "1.0.0"
+version = "1.3.0"
 description = "从 AI 视觉创作到 PCB 制造数据的自动化转换系统"
 requires-python = ">=3.11"
 dependencies = [

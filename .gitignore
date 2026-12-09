@@ -21,6 +21,11 @@ bench/out/
 # 大文件与外部工作流（按需提交）
 workflows/*.png
 
+# 打包产物（发布到 Releases，不进 git）
+dist/
+build/
+*.egg-info/
+
 # 编辑器 / 系统
 .vscode/
 .idea/

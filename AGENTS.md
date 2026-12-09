@@ -30,13 +30,13 @@
 .\.venv\Scripts\python.exe -m pcb_paint palettes list # 期望 12 行（见 §8 坑 3）
 ```
 
-当前基线（2026-12-09）：ComfyUI **离线**、EDA **daemon 正常但无窗口连上**、
+当前基线（2026-12-09）：ComfyUI **在线（0.47.5，RTX 3080）**、EDA **4.1.126 daemon 正常**、
 `palettes/pcb_colors.json` **revision 5 / 11 套**、工作区干净（最近交付见 §11）。
 
 > 测试统计：`pytest -q` 实际输出 **506 passed, 1 skipped**（合计 507）。
 > 注意 `pyproject.toml` 的 `addopts` 已含 `-q`，命令行再加 `-q` 等于 `-qq`，
 > **会吞掉最后的统计行**；要看汇总用 `.\.venv\Scripts\python.exe -m pytest`（不带 `-q`）
-> 或 `-o addopts=""`。README 里的 `494 passed` 是旧值。
+> 或 `-o addopts=""`。README 已同步为 507 项。
 
 ---
 
@@ -304,6 +304,7 @@ stateDir/presets.json     收藏的固定图库目录
 
 | commit | 内容 |
 |---|---|
+| （本次） | README 重写：整体框架 / 设备支持矩阵 / 部署流程 / 容量预算 / 9 张界面截图（`docs/images/ui/`）/ 端到端演示（`docs/images/demo/`）；版本号 1.0.0 → 1.3.0；`.gitignore` 加 `dist/` `build/` `*.egg-info/`；首发 Releases（源码包 + wheel/sdist + 插件 bundle + 演示产物） |
 | `cd344b6` | 修提示词/预设/色系「写入无反应」：`window.prompt` 在 Electron 里返回 null，三处全改内联输入；「覆盖」改用文本框当前内容 |
 | `734692c` | 单张图片来源：拖入 / 粘贴 / 选文件 / 从图库选；Desktop 走 `__DSH_HOST_PATHS__.pathFor` 零副本，浏览器与剪贴板截图兜底 `POST /pcb/import` |
 | `ea02e81` | 插件后端：提示词库 `prompts.json`、预设图库 `presets.json`、`POST /pcb/open`（资源管理器打开/选中，文件只选中不执行）、`DELETE /pcb/jobs/:id?purge=1`（软删 + 产物逐级校验）；契约 `docs/UI-OPT-CONTRACT.md` |

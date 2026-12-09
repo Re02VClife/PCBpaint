@@ -1118,7 +1118,8 @@ window.__ModuleLoader__.load({
             h('button', { key: 'r', type: 'button', style: { ...C.button, padding: '3px 6px', fontSize: 9.5 }, onClick: onResetPrompt }, [h(Icon, { key: 'i', name: 'rotate', size: 10 }), '恢复默认']),
           ]),
           h('textarea', {
-            key: 'box', style: { ...C.input, minHeight: 110, resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.5 },
+            // 提示词通常有几百字，110px 只露出三四行；用户要求放大三倍（2026-12-09）
+            key: 'box', style: { ...C.input, minHeight: 330, resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.5 },
             value: displayPrompt, disabled: promptBusy,
             placeholder: '留空则使用所选色系的默认提示词',
             onChange: (e) => setForm((prev) => ({ ...prev, prompt: e.target.value })),

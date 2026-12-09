@@ -401,7 +401,7 @@ curl.exe http://127.0.0.1:<DSH端口>/pcb/health
 | 板边留白 0.3 mm | ≈ **6.4 px** | Gate D 判定 |
 | 实测图形数 | 丝印 306 / 铜 412 / 开窗 77 | `project_002` Gerber 区域数 |
 | 实测覆盖率 | 基材 65.0% / 铺铜 15.9% / 裸铜 1.3% / 丝印 17.8% | 演示图 `03_liz` |
-| 碎片上限 | 5000（`validation.max_fragments`） | 超过提示「图被切碎」，不阻断 |
+| 碎片提示线 | 30000（`validation.max_fragments`） | 超过只提示，**不阻断分层、不参与闸门、不影响写板** |
 
 **为什么是 542 dpi 而不是 300 dpi？** 300 dpi 时 54 mm 板只有 638 px 宽，头发高光带、眼白这类 5~8 px 的细节会被抗锯齿切碎；542 dpi 后同样的细节有 8~14 px，量化能稳定连成片。EDA 用 mil 几何，与 DPI 无关。
 
@@ -636,7 +636,7 @@ PREVIEW_READY → [🔒 确认预览] → PREVIEW_APPROVED → LAYERS_READY
 
 | 闸门 | 验什么 | 关键判据 |
 |---|---|---|
-| **A 分层产出** | 覆盖率偏差、碎片数、纹理策略 | 每层相对「理想四色」偏差 < 3pp |
+| **A 分层产出** | 覆盖率偏差、纹理策略（碎片数只统计提示，**不参与判定**） | 每层相对「理想四色」偏差 < 3pp |
 | **B EDA 写板** | 身份、空板、清理、计数、BBox、幂等 | 回读数量 == 期望；两次执行计数一致 |
 | **C Gerber** | 逐层区域数、坐标范围、开窗配对 | bbox 与源几何吻合且在板框内 |
 | **D 可制造性** | 窄特征面积占比、板边间距、最小线宽 | 窄于 5 mil 面积 < 1%；铜到板边 ≥ 0.3 mm |
@@ -768,9 +768,9 @@ projects/project_002/
 
 | 资产 | 内容 | 用法 |
 |---|---|---|
-| `PCBpaint-1.3.1-source.zip` | 完整源码快照（含 `workflows/` `palettes/` `config.yaml` `docs/`） | 解压即用，配 `.venv` 后按第 4 章走 |
-| `pcb_art_automation-1.3.1-py3-none-any.whl` | Python 包（含 `pcb-art` / `pcb-paint` 命令） | `pip install <whl>` |
-| `pcb_art_automation-1.3.1.tar.gz` | 源码包 | `pip install <tar.gz>` |
+| `PCBpaint-1.3.2-source.zip` | 完整源码快照（含 `workflows/` `palettes/` `config.yaml` `docs/`） | 解压即用，配 `.venv` 后按第 4 章走 |
+| `pcb_art_automation-1.3.2-py3-none-any.whl` | Python 包（含 `pcb-art` / `pcb-paint` 命令） | `pip install <whl>` |
+| `pcb_art_automation-1.3.2.tar.gz` | 源码包 | `pip install <tar.gz>` |
 | `dsh-pcb-paint-0.1.0.zip` | DSH 插件 bundle（30 个文件，76 KB） | `plugin_manager install_bundle` 指向解压目录 |
 | `demo-03-liz-4png.zip` | 演示产物：4 个 PNG + 生成稿 + 实际提示词 | 直接看分层结果 |
 
@@ -780,7 +780,7 @@ projects/project_002/
 
 ```powershell
 py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install pcb_art_automation-1.3.1-py3-none-any.whl
+.\.venv\Scripts\python.exe -m pip install pcb_art_automation-1.3.2-py3-none-any.whl
 
 # wheel 只含 Python 包，config.yaml 与 workflows/ 要自己备，用 -c 显式指定
 .\.venv\Scripts\python.exe -m pcb_art -c .\config.yaml doctor

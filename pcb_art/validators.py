@@ -127,15 +127,17 @@ def validate_mask(
     areas_px = stats[1:, cv2.CC_STAT_AREA].astype(np.float64)
     areas_mm2 = areas_px / (float(px_per_mm) ** 2)
 
+    # 碎片数只提示、不阻断：exact 模式刻意保留原图每一个细节，碎片多是设计代价
+    # 而不是缺陷，能否制造由 Gate D 按窄特征**面积占比**判，不用固定块数把图判死。
     max_fragments = int(getattr(rules, "max_fragments", 0) or 0)
     if max_fragments and fragments > max_fragments:
         issues.append(
             _issue(
-                "error",
+                "warning",
                 "fragment_count",
                 layer,
-                f"连通块 {fragments} 个，超过上限 {max_fragments} 个："
-                "说明量化/纹理把图形打碎了，导入 EDA 会变成大量独立多边形",
+                f"连通块 {fragments} 个，超过提示线 {max_fragments} 个："
+                "仅提示，不阻断分层与写板（exact 语义下碎片是保留细节的代价）",
                 value=fragments,
                 limit=max_fragments,
             )

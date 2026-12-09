@@ -2,7 +2,7 @@
 
 > 给后续接手的 agent / 维护者。只写「改代码前必须知道的事实」和「改完怎么验」，
 > 用户文档看 `README.md`，接口契约看 `docs/CONTRACT.md`。
-> 事实快照：**2026-12-09**（V1.3 / 507 个测试 / 色号库 revision 5 / 11 套）。
+> 事实快照：**2026-12-10**（V1.3.2 / 509 个测试 / 色号库 revision 5 / 11 套 / 碎片只提示）。
 
 ---
 
@@ -26,17 +26,17 @@
 
 ```powershell
 .\.venv\Scripts\python.exe -m pcb_art doctor          # 配置 / ComfyUI / EDA 三块状态
-.\.venv\Scripts\python.exe -m pytest                  # 期望 506 passed, 1 skipped（合计 507）
+.\.venv\Scripts\python.exe -m pytest                  # 期望 508 passed, 1 skipped（合计 509）
 .\.venv\Scripts\python.exe -m pcb_paint palettes list # 期望 12 行（见 §8 坑 3）
 ```
 
 当前基线（2026-12-09）：ComfyUI **在线（0.47.5，RTX 3080）**、EDA **4.1.126 daemon 正常**、
 `palettes/pcb_colors.json` **revision 5 / 11 套**、工作区干净（最近交付见 §11）。
 
-> 测试统计：`pytest -q` 实际输出 **506 passed, 1 skipped**（合计 507）。
+> 测试统计：`pytest -q` 实际输出 **508 passed, 1 skipped**（合计 509）。
 > 注意 `pyproject.toml` 的 `addopts` 已含 `-q`，命令行再加 `-q` 等于 `-qq`，
 > **会吞掉最后的统计行**；要看汇总用 `.\.venv\Scripts\python.exe -m pytest`（不带 `-q`）
-> 或 `-o addopts=""`。README 已同步为 507 项。
+> 或 `-o addopts=""`。README 已同步为 509 项。
 
 ---
 
@@ -90,6 +90,10 @@ projects/                # 运行产物，不进 git
    `contact_sheet` 会自己按色系 `mask` 色垫底。
 6. **色号库是 5 个语义位**：`substrate / copper / copper_mask / mask / silk`；写操作必须带 `expectedRevision`。
 7. **闸门结果只有四种**：`PASS / FAIL / UNKNOWN / WAIVED`；`UNKNOWN` 不得自动转 `PASS`。
+8. **碎片数不是硬闸门**（2026-12 改）：`validation.max_fragments` 只是**提示线**（30000）。
+   超过它只产生 warning —— `validators` 不再判 error、Gate A 该项恒 `PASS`、`pcb_paint` 只打印一行提示。
+   原则是**还原原图优先**：碎片多是细节多的代价，不是缺陷；能否制造由 Gate D 按**窄特征面积占比**判。
+   不要再把碎片数改回 FAIL 或 error。
 
 ---
 
@@ -147,7 +151,7 @@ projects/                # 运行产物，不进 git
 
 | 改了什么 | 必须跑 / 看什么 |
 |---|---|
-| Python 任意模块 | `pytest`（506 passed, 1 skipped）、`pcb_art doctor` |
+| Python 任意模块 | `pytest`（508 passed, 1 skipped）、`pcb_art doctor` |
 | `state.py` / 审批 | `pytest tests/test_state.py`，并手工确认旧审批会失效 |
 | 分层 / 输出 | `pcb_paint one` 一张，检查 4 PNG 尺寸=原图、三个分层 RGBA、转换图 RGB |
 | UI（client.js） | 打开右侧栏四 tab 截图；深色主题下对比度；1024 视口 tab 不折行 |
@@ -171,7 +175,7 @@ projects/                # 运行产物，不进 git
 
 ```powershell
 .\.venv\Scripts\python.exe -m compileall -q pcb_art pcb_paint   # 语法/导入级检查
-.\.venv\Scripts\python.exe -m pytest                            # 506 passed, 1 skipped
+.\.venv\Scripts\python.exe -m pytest                            # 508 passed, 1 skipped
 ```
 
 动了 `dsh-plugin/` 再补一条 JS 语法检查：`node --check dsh-plugin/client.js`（`index.js` 是 ESM，
@@ -304,6 +308,7 @@ stateDir/presets.json     收藏的固定图库目录
 
 | commit | 内容 |
 |---|---|
+| （本次 3） | 碎片策略改为「只提示不管制」：`max_fragments` 400→**30000** 并从上限变提示线；`validators` 的 `fragment_count` error→warning；Gate A 该项恒 `PASS`（超线只写"仅提示"）；`pcb_paint` 新增 `fragment_notice` 字段 + 一行提示；exact 的 demote 集去掉 `fragment_count`；新增 `tests/test_gates.py` 锁住该行为。版本 1.3.2 |
 | （本次 2） | 仓库转公开后的脱敏：`C:\Users\<用户名>` → `%USERPROFILE%` / `<你的用户名>`（docs 4 个文件 8 处）、`eda_adapter.DEFAULT_EASYEDA_BIN` 改用 `Path.home()`（行为等价）、`dsh-plugin/lib/config.js` 的 DEFAULTS 改为基于 cwd 推导（不含机器路径）、`dsh-plugin/docs/API.md` 与 README/DETAIL 的示例路径换成占位符；版本 1.3.1、插件 0.1.1 |
 | （本次） | README 重写：整体框架 / 设备支持矩阵 / 部署流程 / 容量预算 / 9 张界面截图（`docs/images/ui/`）/ 端到端演示（`docs/images/demo/`）；版本号 1.0.0 → 1.3.0；`.gitignore` 加 `dist/` `build/` `*.egg-info/`；首发 Releases（源码包 + wheel/sdist + 插件 bundle + 演示产物） |
 | `cd344b6` | 修提示词/预设/色系「写入无反应」：`window.prompt` 在 Electron 里返回 null，三处全改内联输入；「覆盖」改用文本框当前内容 |

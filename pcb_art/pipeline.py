@@ -1027,11 +1027,13 @@ def generate_layers(
         existing = [p for p in png_paths.values() if p.exists()]
         issues_all.extend(validate_alignment({n: p for n, p in png_paths.items() if p.exists()}))
 
-        # exact 模式刻意保留原图每一个细节，必然撞上"最小特征/最小岛/碎片数"
-        # 这三类规则。把它们降级为 warning：**是否可制造由 Gate D 按面积占比判**，
-        # 而不是在这里用固定阈值把图判死。几何类问题（自交、越界）仍旧是 error。
+        # exact 模式刻意保留原图每一个细节，必然撞上"最小特征/最小岛"这两类规则。
+        # 把它们降级为 warning：**是否可制造由 Gate D 按面积占比判**，而不是在这里
+        # 用固定阈值把图判死。几何类问题（自交、越界）仍旧是 error。
+        # 碎片数不在降级集里：validators 已把它定为 warning（超过提示线只提示，
+        # 永远不阻断），所以这里没有 error 需要降。
         if exact:
-            demoted = {"min_feature", "min_island", "fragment_count"}
+            demoted = {"min_feature", "min_island"}
             for issue in issues_all:
                 if issue.level == "error" and issue.code in demoted:
                     issue.level = "warning"
@@ -1052,7 +1054,7 @@ def generate_layers(
                 "dimensions": not any(i.code == "dimension" for i in errors),
                 "geometry": not any(i.code in {"self_intersect", "stroke", "out_of_bounds"} for i in errors),
                 "manufacturing_rules": not any(
-                    i.code in {"min_feature", "min_island", "fragment_count"} for i in errors
+                    i.code in {"min_feature", "min_island"} for i in errors
                 ),
                 "issues": [f"[{i.level}] {i.layer}: {i.code} — {i.message}" for i in issues_all],
             },

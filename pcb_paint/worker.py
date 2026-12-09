@@ -68,6 +68,8 @@ class BatchResult:
     canvas: list[int] = field(default_factory=list)
     coverage: dict[str, float] = field(default_factory=dict)
     fragments: dict[str, int] = field(default_factory=dict)
+    #: 超过提示线的图层与块数（只提示，不判失败——还原优先）
+    fragment_notice: dict[str, int] = field(default_factory=dict)
     generate_s: float = 0.0
     layers_s: float = 0.0
     elapsed_s: float = 0.0
@@ -86,6 +88,7 @@ class BatchResult:
             "canvas": self.canvas,
             "coverage": self.coverage,
             "fragments": self.fragments,
+            "fragment_notice": self.fragment_notice,
             "generate_s": self.generate_s,
             "layers_s": self.layers_s,
             "elapsed_s": self.elapsed_s,
@@ -274,6 +277,12 @@ def run_one(
         result.canvas = metrics["canvas"]
         result.coverage = metrics["coverage"]
         result.fragments = metrics["fragments"]
+        # 碎片只提示、不管制：超过提示线记一笔，`ok` 仍然是 True。
+        # 原则是还原原图优先——exact 语义下块数多只是细节多的代价。
+        notice_limit = int(cfg.validation.max_fragments)
+        result.fragment_notice = {
+            key: count for key, count in result.fragments.items() if count > notice_limit
+        }
         result.ok = True
     except Exception as exc:  # noqa: BLE001 - 单张失败不影响整批
         result.error = f"{type(exc).__name__}: {str(exc)[:300]}"
@@ -413,6 +422,10 @@ def run_batch(
             cov = result.coverage
             print("   分层 " + " ".join(f"{k}={v*100:.1f}%" for k, v in cov.items())
                   + f"  碎片 丝印{result.fragments['silk']} 铜{result.fragments['copper']}")
+            if result.fragment_notice:
+                detail = " ".join(f"{k}={v}" for k, v in result.fragment_notice.items())
+                print(f"   · 游离图元超过提示线 {cfg.validation.max_fragments}：{detail}"
+                      "（仅提示，不影响产出）")
         else:
             print(f"   ✗ {result.error}")
         by_index[index] = result.as_dict()

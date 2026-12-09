@@ -107,7 +107,7 @@ class ValidationConfig:
     min_feature_mm: float = 0.25    # 最小线宽/特征
     min_gap_mm: float = 0.20        # 最小间隙
     min_island_mm2: float = 0.50    # 最小孤立铜/丝印面积
-    max_fragments: int = 400        # 单层允许的最大连通块数量
+    max_fragments: int = 30000      # 连通块**提示线**（只提示不阻断，见 Gate A）
 
 
 @dataclass
@@ -290,7 +290,7 @@ class Config:
                 min_feature_mm=float(validation.get("min_feature_mm", 0.25)),
                 min_gap_mm=float(validation.get("min_gap_mm", 0.20)),
                 min_island_mm2=float(validation.get("min_island_mm2", 0.50)),
-                max_fragments=int(validation.get("max_fragments", 400)),
+                max_fragments=int(validation.get("max_fragments", 30000)),
             ),
             eda=EdaConfig(
                 provider=eda.get("provider", "easyeda-agent"),

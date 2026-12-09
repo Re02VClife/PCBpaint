@@ -169,16 +169,24 @@ def evaluate_gate_a(project: Any, config: Any) -> GateResult:
             deviation_pp=round(dev, 3),
         )
 
+    # 碎片只统计、不判定：exact 刻意保留原图每一个细节，碎片多是设计代价而非缺陷。
+    # 超过提示线时状态仍是 PASS，只在说明里提示 —— 绝不能把"细节多"判成"不可做"。
     max_frag = int(config.validation.max_fragments)
     for layer in manifest.get("layers", []):
         stats = layer.get("stats") or {}
         frag = stats.get("fragments")
         if frag is None:
             continue
+        over = int(frag) > max_frag
         gate.add(
             f"fragments:{layer['name']}",
-            "PASS" if int(frag) <= max_frag else "FAIL",
-            f"{frag} 个连通块（上限 {max_frag}）",
+            "PASS",
+            f"{frag} 个连通块"
+            + (
+                f"，超过提示线 {max_frag}：仅提示，不影响闸门"
+                if over
+                else f"（提示线 {max_frag}）"
+            ),
         )
 
     gate.add(

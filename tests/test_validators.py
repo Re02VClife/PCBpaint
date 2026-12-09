@@ -94,7 +94,8 @@ def test_tiny_noise_pixel_reports_min_island_warning() -> None:
     assert "min_feature" not in _codes(issues, "error")
 
 
-def test_fragment_count_exceeds_limit() -> None:
+def test_fragment_count_exceeds_limit_only_warns() -> None:
+    """碎片超过提示线只记 warning：不阻断分层，也不影响写板（还原优先）。"""
     mask = np.zeros((400, 400), dtype=bool)
     for row in range(0, 200, 40):
         for col in range(0, 200, 40):
@@ -103,11 +104,12 @@ def test_fragment_count_exceeds_limit() -> None:
     issues = validate_mask(
         mask, layer="purple_top_art", px_per_mm=PX, rules=_rules(max_fragments=10)
     )
-    errors = [i for i in issues if i.code == "fragment_count"]
-    assert errors
-    assert errors[0].level == "error"
-    assert errors[0].value == 25
-    assert errors[0].limit == 10
+    hits = [i for i in issues if i.code == "fragment_count"]
+    assert hits
+    assert hits[0].level == "warning"
+    assert hits[0].value == 25
+    assert hits[0].limit == 10
+    assert not [i for i in issues if i.code == "fragment_count" and i.level == "error"]
 
 
 def test_fragment_count_within_limit() -> None:

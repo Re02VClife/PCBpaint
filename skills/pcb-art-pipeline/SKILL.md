@@ -89,7 +89,7 @@ layers/
 |---|---|---|
 | `min_feature` | 有比 `validation.min_feature_mm`（默认 0.25mm）更细的线 | 回到 preview 重出图，要求"更大色块、无细线"；或与用户确认放宽 |
 | `min_island` | 有比 `min_island_mm2`（0.5mm²）更小的孤立块 | 通常无害（会被清掉）；确认不是主体特征即可 |
-| `fragment_count` | 单层碎片超过 `max_fragments`（400） | 图太碎，重出图 |
+| `fragment_count` | 单层碎片超过 `max_fragments`（提示线 30000） | **只提示，不必处理**：还原优先，块数多不代表不可做 |
 | `self_intersect` | SVG 路径自交 | 报告 bug，附上图层名与 SVG 路径 |
 | `stroke` | SVG 里出现了 stroke | 报告 bug（本项目只允许填充） |
 | `out_of_bounds` | 图形超出画布 | 报告 bug |

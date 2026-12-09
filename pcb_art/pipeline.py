@@ -59,6 +59,9 @@ class PipelineOptions:
     #: 明度叠线：在铜层上方按明度叠不同密度的白排线，把 4 级纯色扩成 8 级左右的
     #: 视觉灰度（丝印盖铜是真实物理，也是印刷的调幅网屏 / 版画的 hatching）。
     tonal_screen: bool = True
+    #: 白色丝印层网点分级的"实心分位"（0~100）。见 :func:`_silk_tonal`：
+    #: 78 = 只留最亮 22% 实心（纸感），92 = 只让最暗 8% 打网点（接近平涂）。
+    silk_solid_pct: float = 78.0
     #: **目标最小线宽**（mm）。0 = 不加粗。
     #:
     #: 语义是"把细于此的地方抬到这个宽度"，不是"整体外扩这么多"——
@@ -325,7 +328,11 @@ def _thicken(mask: np.ndarray, *, px_per_mm: float, gain_mm: float) -> np.ndarra
 
 
 def _silk_tonal(
-    white: np.ndarray, lum: np.ndarray, *, px_per_mm: float
+    white: np.ndarray,
+    lum: np.ndarray,
+    *,
+    px_per_mm: float,
+    solid_pct: float = 22.0,
 ) -> tuple[np.ndarray, np.ndarray, list[dict[str, Any]]]:
     """把白色丝印层内部按明度做网点分级，找回"白里透灰"的层次。
 
@@ -341,6 +348,11 @@ def _silk_tonal(
       lum >= 0.80  → 实心白（高光）
       0.66~0.80    → 密网点（约 55% 覆盖）
       0.50~0.66    → 疏网点（约 30% 覆盖）
+
+    ``solid_pct``：**实心档占白色区域的百分比**（1~98，越高越平涂）。默认 22
+    与旧行为等价（最亮 22% 实心、中间 40% 打网点、最暗 38% 挖排线）。
+    脸上出现大片筛子就调高（92 只让最暗 8% 打网点，接近实心）；想要更重的
+    版画纸感就调低。
     """
     from .texture import apply_halftone as _halftone
 
@@ -363,10 +375,11 @@ def _silk_tonal(
     # 接近纯白），固定阈值会让 90% 的像素落进"实心"，网点形同虚设。
     # 按分位切能保证"亮的 45% 实心、中间 30% 密点、最暗 25% 疏点"。
     wv = work[white]
-    # 实心只留给最亮的 22%：丝印全实心会让手、脸这些大面积浅色变成"死白"，
-    # 网点则给它纸一样的质感。剩下的按分位切成密点 / 疏点两档。
-    t_solid = float(np.percentile(wv, 78.0))
-    t_mid = float(np.percentile(wv, 38.0))
+    # 实心只留给最亮的一档：丝印全实心会让手、脸这些大面积浅色变成"死白"，
+    # 网点则给它纸一样的质感。剩下按分位切成密网点 / 挖排线两档。
+    solid_ratio = min(98.0, max(1.0, float(solid_pct)))
+    t_solid = float(np.percentile(wv, 100.0 - solid_ratio))
+    t_mid = float(np.percentile(wv, max(0.0, 100.0 - solid_ratio - 40.0)))
     tiers = (
         (t_solid, 2.0, "solid", 0.0, 0.0),
         (t_mid, t_solid, "dots_hi", 1.05, 0.84),
@@ -631,8 +644,14 @@ def generate_layers(
     *,
     logger: Logger | None = None,
     dry_run: bool = False,
+    luminance_source: Path | None = None,
 ) -> dict[str, Any]:
-    """执行完整分层，返回 manifest dict（同时写 ``out_dir/layer_manifest.json``）。"""
+    """执行完整分层，返回 manifest dict（同时写 ``out_dir/layer_manifest.json``）。
+
+    ``luminance_source``：可选，给明度叠线（``TONAL_TIERS``）提供**另一张图**的
+    明度。典型用法是传原始插画——生成图只决定色位归属，原图决定网点疏密。
+    为 ``None`` 时沿用 ``image`` 自己的明度（旧行为）。
+    """
     log = logger or NullLogger()
     image = Path(image)
     out_dir = Path(out_dir)
@@ -663,7 +682,18 @@ def generate_layers(
     rgb = np.asarray(fitted, dtype=np.uint8)
 
     # 1.5) 明度图（供"明度叠线"用：把 4 级纯色扩成更多视觉灰度）
-    lum = (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]) / 255.0
+    #
+    # 默认取**生成图**的明度。但生成图若是严格四色平涂（exact 风格），
+    # 明度就只有 4 个值，七档网点全部挤在一两档里、每片区域都是均匀点阵。
+    # 想拿到真正的层次，得传 ``luminance_source`` —— 用原始插画的明度：
+    # 生成图负责"哪里是哪个色位"，原图负责"这个色位里哪里亮、哪里暗"。
+    lum_rgb = rgb
+    if options.tonal_screen and luminance_source is not None:
+        ref = load_source_image(Path(luminance_source))
+        ref_fit = fit_to_board(ref, W, H, mode=options.fit_mode)
+        lum_rgb = np.asarray(ref_fit.convert("RGB"), dtype=np.uint8)
+        log.event("pipeline", "luminance_source", path=str(luminance_source))
+    lum = (0.2126 * lum_rgb[..., 0] + 0.7152 * lum_rgb[..., 1] + 0.0722 * lum_rgb[..., 2]) / 255.0
     import cv2 as _cv2
 
     lum = _cv2.blur(lum.astype(np.float32), (5, 5))
@@ -886,7 +916,7 @@ def generate_layers(
     if options.tonal_screen:
         # 白色丝印层内部的网点分级（手掌/脸颊的浅阴影）
         silk_tonal, silk_erase, silk_detail = _silk_tonal(
-            cleaned["white"], lum, px_per_mm=px_per_mm
+            cleaned["white"], lum, px_per_mm=px_per_mm, solid_pct=options.silk_solid_pct
         )
         silk_tonal = silk_tonal & ~silk_erase
         log.event("pipeline", "silk_tonal", ink_px=int(silk_tonal.sum()),

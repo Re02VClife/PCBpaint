@@ -23,6 +23,7 @@ from .palette import (
     preview_image,
 )
 from .worker import DPI, EventSink, parse_plan, run_batch, run_one
+from .art import run_art
 
 app = typer.Typer(
     add_completion=False,
@@ -242,6 +243,31 @@ def cmd_batch(
         job_id=job_id, jsonl=jsonl, prompt_override=prompt_override,
         max_pixels=max_pixels, overwrite=not no_overwrite,
     )
+
+
+@app.command("art")
+def cmd_art(
+    image: Annotated[Path, typer.Argument(help="原图")],
+    out: Annotated[Path, typer.Option("--out", "-o", help="输出目录")] = Path("out/art"),
+    seed: Annotated[int, typer.Option("--seed", help="生成种子")] = 20261206,
+    prompt_file: Annotated[Optional[Path], typer.Option("--prompt-file", help="覆盖提示词的文件")] = None,
+    max_pixels: Annotated[Optional[int], typer.Option("--max-pixels", help="生成总像素")] = None,
+    config: CFG_OPT = None,
+) -> None:
+    """纯出图：模型一次画完（含网点），不量化、不分层、不做制造检查。"""
+    cfg = load_config(config)
+    client = ComfyClient(cfg, NullLogger())
+    prompt_override = prompt_file.read_text(encoding="utf-8") if prompt_file else None
+    try:
+        dest = run_art(
+            image, out, cfg=cfg, client=client, seed=seed,
+            max_pixels=max_pixels or cfg.image.final_max_pixels,
+            prompt=prompt_override,
+        )
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[red]失败：{type(exc).__name__}: {exc}[/red]")
+        raise typer.Exit(1) from exc
+    console.print(f"完成：{dest}")
 
 
 if __name__ == "__main__":

@@ -201,6 +201,8 @@ class Config:
     #: 图像流水线档位（来自 config.yaml 的 pipeline 段）
     pipeline_style: str = "flat"
     pipeline_tonal_screen: bool = True
+    #: 白色丝印层网点分级的实心占比（1~98）。22 = 旧行为（纸感），92 ≈ 平涂。
+    pipeline_silk_solid_pct: float = 22.0
     pipeline_copper_min_island_mm2: float = 0.1
     pipeline_min_line_mm: float = 0.35
     pipeline_outline_inset_mm: float = 0.16
@@ -332,6 +334,9 @@ class Config:
             ),
             pipeline_style=(raw.get("pipeline") or {}).get("style", "flat"),
             pipeline_tonal_screen=bool((raw.get("pipeline") or {}).get("tonal_screen", True)),
+            pipeline_silk_solid_pct=float(
+                (raw.get("pipeline") or {}).get("silk_solid_pct", 22.0)
+            ),
             pipeline_copper_min_island_mm2=float(
                 (raw.get("pipeline") or {}).get("copper_min_island_mm2", 0.1)
             ),

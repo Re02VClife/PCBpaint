@@ -181,24 +181,39 @@ def render_outputs(layer_dir: Path, palette: PcbPalette, out_dir: Path) -> dict[
 
 
 def pipeline_options(size: tuple[int, int], palette: PcbPalette, cfg: Config, *, dpi: float = DPI) -> PipelineOptions:
+    """按 ``config.yaml`` 的 ``pipeline`` / ``texture`` 段构造选项。
+
+    这里以前把 ``style`` 写死成 ``exact``、``tonal_screen`` 与 ``texture`` 全关，
+    导致 config.yaml 里那一整段档位取舍（flat / lineart / exact）和七档网点
+    （``TONAL_TIERS``）对 pcb_paint —— 也就是批量插件与右侧栏 UI 这条链路 ——
+    完全无效，只有 ``pcb_art`` 自己的 CLI 才读得到。现在统一从 cfg 读。
+
+    两个仍然强制关闭的地方，与 ``pcb_art.pipeline`` 的语义保持一致：
+
+    * ``exact`` 档不加粗、不内缩、不降噪、不打网点（"原样直转"就是它的定义）；
+    * ``texture`` 只在 ``texture.enabled`` 为真且允许的层上施加。
+    """
     w, h = size
+    style = (cfg.pipeline_style or "exact").strip().lower()
+    is_exact = style == "exact"
     return PipelineOptions(
         board_width_mm=w / dpi * 25.4,
         board_height_mm=h / dpi * 25.4,
         dpi=int(round(dpi)),
         palette=dict(palette.quantize_map()),
-        texture_enabled=False,
-        halftone_pitch_mm=1.2,
-        halftone_dot_mm=0.5,
+        texture_enabled=bool(cfg.texture.enabled) and not is_exact,
+        halftone_pitch_mm=cfg.texture.halftone_pitch_mm,
+        halftone_dot_mm=cfg.texture.halftone_dot_mm,
         quantize=cfg.quantize,
         validation=cfg.validation,
-        texture_layers=(),
-        style="exact",
-        tonal_screen=False,
-        min_line_mm=0.0,
-        outline_inset_mm=0.0,
-        copper_min_island_mm2=0.1,
-        denoise_radius=0.0,
+        texture_layers=() if is_exact else tuple(cfg.texture.layers),
+        style=style,
+        tonal_screen=bool(cfg.pipeline_tonal_screen) and not is_exact,
+        silk_solid_pct=cfg.pipeline_silk_solid_pct,
+        min_line_mm=0.0 if is_exact else cfg.pipeline_min_line_mm,
+        outline_inset_mm=0.0 if is_exact else cfg.pipeline_outline_inset_mm,
+        copper_min_island_mm2=cfg.pipeline_copper_min_island_mm2,
+        denoise_radius=0.0 if is_exact else 0.8,
         fit_mode="cover",
     )
 
@@ -265,7 +280,15 @@ def run_one(
         layer_dir = work / "layers"
         t0 = time.time()
         try:
-            generate_layers(fitted, layer_dir, pipeline_options(size, palette, cfg, dpi=dpi), logger=NullLogger())
+            generate_layers(
+            fitted,
+            layer_dir,
+            pipeline_options(size, palette, cfg, dpi=dpi),
+            logger=NullLogger(),
+            # 网点的明度取自**原图**而不是生成图：生成图是平涂的，明度只有几级，
+            # 拿它分档每片区域都是均匀点阵；原图有完整明暗，才撑得起七档疏密。
+            luminance_source=source,
+        )
         except Exception as exc:  # noqa: BLE001
             # pipeline 在写 PNG 之后才做几何校验；PNG 齐了就当分层完成
             if not all((layer_dir / name).exists() for name in FILES.values()):

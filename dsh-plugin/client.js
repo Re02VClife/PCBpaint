@@ -1294,25 +1294,30 @@ window.__ModuleLoader__.load({
             ])
           : null,
         kind === 'final'
-          ? filteredGroups.map((group) => h('div', { key: group.dir, style: C.card }, [
+          ? filteredGroups.map((group) => {
+            // 原图放在最左一格：拿到 job.json 里的 source 才插，取不到就照旧
+            const files = group.source
+              ? [{ path: group.source, name: '原图', isSource: true }, ...group.files]
+              : group.files
+            return h('div', { key: group.dir, style: C.card }, [
               h('div', { key: 'h', style: C.row }, [
                 h('span', { key: 'n', style: { ...C.mono, flex: 1, whiteSpace: 'normal', wordBreak: 'break-all' } }, group.name),
-                h('span', { key: 'c', style: C.badge }, '4 件套'),
+                h('span', { key: 'c', style: C.badge }, `${group.files.length} 件套`),
                 h('button', {
                   key: 'o', type: 'button', style: { ...C.iconBtn, width: 22, height: 22, flex: 'none' },
                   title: '在资源管理器中打开这个成品文件夹', onClick: () => onOpenLocation(group.dir, false),
                 }, h(Icon, { name: 'folder', size: 12 })),
               ]),
-              h('div', { key: 'g', style: C.groupGrid }, group.files.map((file) => h('div', {
+              h('div', { key: 'g', style: C.groupGrid }, files.map((file) => h('div', {
                 key: file.path, style: C.thumbCardRel,
               }, [
                 h('button', {
                   key: 'b', type: 'button',
-                  style: { border: `1px solid ${border}`, borderRadius: 7, overflow: 'hidden', padding: 0, cursor: 'pointer', background: base, width: '100%' },
-                  onClick: () => onOpen({ files: group.files, index: group.files.indexOf(file), title: group.name }),
+                  style: { border: `1px solid ${file.isSource ? 'var(--dsw-alias-brand-primary)' : border}`, borderRadius: 7, overflow: 'hidden', padding: 0, cursor: 'pointer', background: base, width: '100%' },
+                  onClick: () => onOpen({ files, index: files.indexOf(file), title: group.name }),
                 }, [
                   h('img', { key: 'i', src: fileUrl(file.path), loading: 'lazy', alt: file.name, style: C.thumb }),
-                  h('div', { key: 'l', style: { padding: '2px 5px', fontSize: 9, color: muted, textAlign: 'center' } }, file.name.replace(/^\d+_/, '').replace(/\.png$/, '')),
+                  h('div', { key: 'l', style: { padding: '2px 5px', fontSize: 9, color: file.isSource ? 'var(--dsw-alias-brand-primary)' : muted, textAlign: 'center' } }, file.isSource ? '原图' : file.name.replace(/^\d+_/, '').replace(/\.png$/, '')),
                 ]),
                 h('button', {
                   key: 'o', type: 'button', style: C.cardAction,
@@ -1320,7 +1325,8 @@ window.__ModuleLoader__.load({
                   onClick: (e) => { e.stopPropagation(); onOpenLocation(file.path, true) },
                 }, h(Icon, { name: 'folder', size: 11 })),
               ]))),
-            ]))
+            ])
+          })
           : h('div', { key: 'grid', style: C.thumbGrid }, filteredItems.map((file) => h('div', {
               key: file.path, style: C.thumbCardRel,
             }, [

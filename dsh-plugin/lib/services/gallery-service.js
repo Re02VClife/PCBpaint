@@ -1,11 +1,30 @@
 /** GalleryService：原图 / 生成图 / 成品三类资产的只读索引。 */
-import { readdir, stat } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { PathDenied } from '../security/path-guard.js'
 
 const IMAGE_EXT = ['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.heic', '.heif']
-export const FINAL_FILES = ['00_转换图.png', '01_分层_丝印.png', '02_分层_铜.png', '03_分层_露铜.png']
+export const FINAL_FILES = [
+  '00_转换图.png',
+  '01_分层_丝印.png',
+  '02_分层_铜.png',
+  '03_分层_露铜.png',
+  '04_分层_基材.png',
+]
+
+/** 从 stateDir/jobs/<组件目录名>/job.json 里取这一组的原图路径。 */
+async function readJobSource(jobsDir, dirName) {
+  if (!jobsDir) return null
+  try {
+    const raw = await readFile(join(jobsDir, dirName, 'job.json'), 'utf8')
+    const job = JSON.parse(raw)
+    const hit = (job.items ?? []).find((it) => it && it.source)
+    return hit?.source ?? null
+  } catch {
+    return null
+  }
+}
 
 function isImage(name) {
   return IMAGE_EXT.some((ext) => name.toLowerCase().endsWith(ext))
@@ -86,9 +105,16 @@ export class GalleryService {
             const info = await stat(path).catch(() => null)
             if (info) files.push({ name, path, size: info.size, mtime: info.mtimeMs })
           }
-          if (files.length === 4) {
+          if (files.length >= 4) {
             seen.add(dir)
-            groups.push({ dir, name: dir.split(/[\\/]/).pop(), files })
+            const name = dir.split(/[\\/]/).pop()
+            groups.push({
+              dir,
+              name,
+              files,
+              // 原图路径来自 job.json；取不到就是 null，前端会跳过这一格
+              source: await readJobSource(this.config.jobsDir, name),
+            })
           }
         }
         if (groups.length >= 100) break

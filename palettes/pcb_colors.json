@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "revision": 5,
-  "updated_at": "2026-12-06T20:19:33.152Z",
+  "revision": 55,
+  "updated_at": "2026-12-10T22:22:30.055Z",
   "fields": [
     "substrate",
     "copper",
@@ -53,7 +53,7 @@
       "note": "色号取自实物色卡照片（存在色差）",
       "colors": {
         "substrate": "#AEAE67",
-        "copper": "#E6BC4E",
+        "copper": "#FCC245",
         "copper_mask": "#F5F5F5",
         "mask": "#FFFFFF",
         "silk": "#000000"

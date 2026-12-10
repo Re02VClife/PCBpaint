@@ -86,6 +86,8 @@ window.__ModuleLoader__.load({
       save: ['M5 3h11l3 3v15H5z', 'M8 3v5h7V3', 'M8 13h8v8H8z'],
       // 提示词库入口（「管理」按钮）
       book: ['M4 4h6a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H4z', 'M20 4h-6a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h6z'],
+      // 排序：下箭头 + 上箭头
+      sort: ['M7 4v16', 'M4 17l3 3 3-3', 'M17 20V4', 'M14 7l3-3 3 3'],
     }
 
     function Icon({ name, size = 16, style, className }) {
@@ -1253,7 +1255,7 @@ window.__ModuleLoader__.load({
     // ------------------------------------------------------------------
     // 作品图库
     // ------------------------------------------------------------------
-    function GalleryPane({ kind, setKind, gallery, palettes, jobs, paletteFilter, setPaletteFilter, onOpen, loading, onOpenLocation }) {
+    function GalleryPane({ kind, setKind, gallery, palettes, jobs, paletteFilter, setPaletteFilter, onOpen, loading, onOpenLocation, sortOrder = 'newest', setSortOrder }) {
       const items = gallery?.items ?? []
       const groups = gallery?.groups ?? []
       const paletteList = palettes?.palettes ?? []
@@ -1264,8 +1266,13 @@ window.__ModuleLoader__.load({
         return job?.request?.palette ?? null
       }
       const filteredGroups = groups.filter((g) => paletteFilter === 'all' || paletteOf(g.dir) === paletteFilter)
+      // 按这组里最新的文件时间排；服务端返回的是目录遍历顺序，没有时间语义
+      const mtimeOf = (g) => (g.files ?? []).reduce((m, f) => Math.max(m, f.mtime || 0), 0)
+      const sortedGroups = [...filteredGroups].sort((a, b) => (
+        sortOrder === 'oldest' ? mtimeOf(a) - mtimeOf(b) : mtimeOf(b) - mtimeOf(a)
+      ))
       const filteredItems = items
-      const isEmpty = kind === 'final' ? filteredGroups.length === 0 : filteredItems.length === 0
+      const isEmpty = kind === 'final' ? sortedGroups.length === 0 : filteredItems.length === 0
       return h('div', { style: C.body }, [
         h('div', { key: 'filter', style: C.galleryBar }, [
           h('div', { key: 'cats', style: { display: 'flex', gap: 4 } }, [
@@ -1285,6 +1292,17 @@ window.__ModuleLoader__.load({
             h('option', { key: 'all', value: 'all' }, '全部色系'),
             ...paletteList.map((p) => h('option', { key: p.slug, value: p.slug }, p.name)),
           ]),
+          kind === 'final'
+            ? h('button', {
+              key: 'sort', type: 'button',
+              style: { ...C.button, flex: 'none', padding: '5px 8px', fontSize: 10.5, whiteSpace: 'nowrap' },
+              title: '切换成品排序：最新在前 / 最旧在前',
+              onClick: () => setSortOrder?.(sortOrder === 'newest' ? 'oldest' : 'newest'),
+            }, [
+              h(Icon, { key: 'i', name: 'sort', size: 11 }),
+              sortOrder === 'oldest' ? '最旧在前' : '最新在前',
+            ])
+            : null,
         ]),
         loading ? h('div', { key: 'l', style: C.muted }, '加载中…') : null,
         !loading && isEmpty
@@ -1294,7 +1312,7 @@ window.__ModuleLoader__.load({
             ])
           : null,
         kind === 'final'
-          ? filteredGroups.map((group) => {
+          ? sortedGroups.map((group) => {
             // 原图放在最左一格：拿到 job.json 里的 source 才插，取不到就照旧
             const files = group.source
               ? [{ path: group.source, name: '原图', isSource: true }, ...group.files]
@@ -1497,6 +1515,8 @@ window.__ModuleLoader__.load({
       const [gallery, setGallery] = useState(null)
       const [galleryLoading, setGalleryLoading] = useState(false)
       const [galleryPalette, setGalleryPalette] = useState('all')
+      // 成品默认最新在前；按钮可在 newest / oldest 之间切换
+      const [gallerySort, setGallerySort] = useState('newest')
       const [workflows, setWorkflows] = useState(null)
       const [workflowId, setWorkflowId] = useState('')
       const [prompt, setPrompt] = useState('')
@@ -2115,6 +2135,7 @@ window.__ModuleLoader__.load({
         pane === 'gallery' ? h(GalleryPane, {
           key: 'ga', kind: galleryKind, setKind: setGalleryKind, gallery,
           palettes, jobs, paletteFilter: galleryPalette, setPaletteFilter: setGalleryPalette, loading: galleryLoading,
+          sortOrder: gallerySort, setSortOrder: setGallerySort,
           onOpen: (payload) => setLightbox(payload),
           onOpenLocation: openLocation,
         }) : null,

@@ -925,7 +925,7 @@ window.__ModuleLoader__.load({
 
     function ParamsPane({
       form, setForm, palettes, prompt, promptBusy, promptState,
-      onLoadPrompt, onResetPrompt, onRun, runBusy, runError, activeJob,
+      onResetPrompt, onRun, runBusy, runError, activeJob,
       workflows, workflowId, setWorkflowId, onOpenComfy, brandOn = ON_DARK,
       promptLib, promptLibBusy, promptLibOpen, setPromptLibOpen,
       onPromptLibSave, onPromptLibDelete, onPromptLibApply,
@@ -1076,9 +1076,13 @@ window.__ModuleLoader__.load({
                   : null,
               ]),
           h('div', { key: 'pal' }, [
-            h('label', { key: 'l', style: C.label }, '默认色系'),
-            h('select', { key: 's', style: C.select, value: form.palette, onChange: (e) => { setForm({ ...form, palette: e.target.value }); onLoadPrompt(e.target.value) } },
+            h('label', { key: 'l', style: C.label }, '成品色号库（只决定成品颜色）'),
+            h('select', { key: 's', style: C.select, value: form.palette, onChange: (e) => setForm({ ...form, palette: e.target.value }) },
               paletteOptions.map((o) => h('option', { key: o.value, value: o.value }, o.label))),
+            h('div', {
+              key: 'freehint',
+              style: { ...C.muted, fontSize: 9.5, lineHeight: 1.55, border: `1px solid ${border}`, background: base, borderRadius: 8, padding: '6px 8px', marginTop: 5 },
+            }, '生图按原图自由画 5 色、不限色号；生成后自动识别 5 个色区，再匹配到所选色号库的 5 个板层。可在「运行记录」→ 作品 →「五色 → 板层」里手动调整。'),
           ]),
           h('div', { key: 'seed', style: C.row }, [
             h('div', { key: 'w', style: { flex: 1 } }, [
@@ -1111,13 +1115,13 @@ window.__ModuleLoader__.load({
         ]),
         h('div', { key: 'prompt', style: { ...C.card, alignSelf: 'start', minWidth: 0 } }, [
           h('div', { key: 'h', style: C.row }, [
-            h(SectionTitle, { key: 't', icon: 'sparkles' }, '提示词配置'),
+            h(SectionTitle, { key: 't', icon: 'sparkles' }, '提示词配置 · 自由五色'),
             selected ? h('span', {
               key: 'p', style: {
                 display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 9.5, padding: '1px 6px', borderRadius: 5,
                 border: `1px solid ${selected.colors.mask}`, background: `${selected.colors.mask}22`, color: text,
               },
-            }, [h('span', { key: 'd', style: { width: 7, height: 7, borderRadius: 4, background: selected.colors.mask } }), selected.name]) : null,
+            }, [h('span', { key: 'd', style: { width: 7, height: 7, borderRadius: 4, background: selected.colors.mask } }), `成品：${selected.name}`]) : null,
             h('button', {
               key: 'lib', type: 'button',
               style: { ...C.button, padding: '3px 6px', fontSize: 9.5 },
@@ -1130,11 +1134,11 @@ window.__ModuleLoader__.load({
             // 提示词通常有几百字，110px 只露出三四行；用户要求放大三倍（2026-12-09）
             key: 'box', style: { ...C.input, minHeight: 330, resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.5 },
             value: displayPrompt, disabled: promptBusy,
-            placeholder: '留空则使用所选色系的默认提示词',
+            placeholder: '留空则使用「自由五色」默认提示词（不限定色号）',
             onChange: (e) => setForm((prev) => ({ ...prev, prompt: e.target.value })),
           }),
           h('div', { key: 'm', style: { ...C.muted, display: 'flex', justifyContent: 'space-between', gap: 8 } }, [
-            h('span', { key: 'l' }, '留空自动使用默认值'),
+            h('span', { key: 'l' }, '留空自动使用自由五色默认提示词（与色号库无关）'),
             h('span', { key: 's', style: { fontFamily: 'monospace' } }, promptState),
           ]),
         ]),
@@ -1367,9 +1371,80 @@ window.__ModuleLoader__.load({
     }
 
     // ------------------------------------------------------------------
+    // 五色识色 → 板层角色（自动匹配 + 手动调整）
+    // ------------------------------------------------------------------
+    /**
+     * 每个成功产物的五色映射编辑条。
+     * 自动匹配只是起点：改任意色区的板层角色时，若目标角色已被另一个色区占用，
+     * 就把这两个色区对调（始终保持 5 个色区 ↔ 5 个角色的一一对应）；
+     * 随后调用 /pcb/remap 让 Python 用新映射重渲，不重新生图。
+     */
+    function ColorMapEditor({ item, onRemap }) {
+      const info = item?.color_regions
+      const regions = Array.isArray(info?.regions) ? info.regions : []
+      const [open, setOpen] = useState(false)
+      const [busy, setBusy] = useState(false)
+      const [draft, setDraft] = useState(null)
+      if (!info || regions.length !== 5) return null
+      const mapping = draft ?? info.mapping ?? {}
+      const change = async (regionId, role) => {
+        if (busy || !role) return
+        const next = { ...mapping }
+        const other = Object.keys(next).find((id) => id !== regionId && next[id] === role)
+        if (other) next[other] = next[regionId]
+        next[regionId] = role
+        setDraft(next)
+        setBusy(true)
+        try {
+          await onRemap(item.outDir, next)
+          setDraft(null)
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h('div', { style: { marginLeft: 18, display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 } }, [
+        h('button', {
+          key: 'toggle', type: 'button',
+          style: { ...C.button, padding: '2px 6px', fontSize: 9.5, alignSelf: 'flex-start', textAlign: 'left' },
+          'data-pcb-colormap-toggle': 'true',
+          title: '展开 / 收起五色 → 板层对应关系（可手动调整）',
+          onClick: () => setOpen((v) => !v),
+        }, [
+          h('span', { key: 'a', style: { fontFamily: 'monospace' } }, open ? '▾' : '▸'),
+          h('span', { key: 't' }, `五色 → 板层 · ${info.auto ? '自动匹配' : '已手动调整'}`),
+        ]),
+        open ? h('div', { key: 'body', style: { display: 'flex', flexDirection: 'column', gap: 4 } }, [
+          ...regions.map((r) => h('div', {
+            key: r.id,
+            style: { display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 },
+          }, [
+            h('span', {
+              key: 'sw', title: r.hex,
+              style: { width: 14, height: 14, borderRadius: 3, background: r.hex, border: `1px solid ${border}`, flex: 'none' },
+            }),
+            h('span', { key: 'id', style: { ...C.mono, flex: 'none', color: muted, width: 20 } }, r.id),
+            h('span', { key: 'hex', style: { ...C.mono, flex: 'none', width: 58 } }, r.hex),
+            h('span', { key: 'share', style: { ...C.mono, flex: 'none', width: 38, textAlign: 'right' } }, `${(Number(r.share || 0) * 100).toFixed(1)}%`),
+            h('span', { key: 'ar', style: { ...C.muted, flex: 'none' } }, '→'),
+            h('select', {
+              key: 'sel',
+              'data-pcb-colormap-select': r.id,
+              style: { ...C.select, flex: 1, minWidth: 70, padding: '3px 5px', fontSize: 10, opacity: busy ? 0.55 : 1 },
+              value: mapping[r.id] ?? '',
+              disabled: busy,
+              onChange: (e) => { void change(r.id, e.target.value) },
+            }, LAYER_META.map((l) => h('option', { key: l.key, value: l.key }, l.label))),
+          ])),
+          h('div', { key: 'hint', style: { ...C.muted, fontSize: 9, lineHeight: 1.5 } },
+            '选到已被占用的板层会自动与那个色区对调；改完立即重渲成品，不重新生图。'),
+        ]) : null,
+      ])
+    }
+
+    // ------------------------------------------------------------------
     // 运行记录
     // ------------------------------------------------------------------
-    function RunsPane({ jobs, selected, onSelect, logTail, onCancel, onRefresh, onNew, onDelete }) {
+    function RunsPane({ jobs, selected, onSelect, logTail, onCancel, onRefresh, onNew, onDelete, onRemap }) {
       const list = jobs ?? []
       const task = selected
       // 删除确认是「行下方展开的内联确认条」，不用 window.confirm：当前只允许一个任务处于待确认态
@@ -1478,17 +1553,20 @@ window.__ModuleLoader__.load({
           ]),
           h('div', { key: 'items', style: C.col }, (task.items ?? []).map((item) => h('div', {
             key: item.index,
-            style: { ...C.layerRow, alignItems: 'flex-start', gap: 5, padding: '4px 6px' },
+            style: { ...C.layerRow, alignItems: 'stretch', flexDirection: 'column', gap: 4, padding: '4px 6px' },
           }, [
-            h('span', { key: 'i', style: { ...C.mono, width: 18, flex: 'none' } }, `#${item.index}`),
-            h('div', { key: 'm', style: { flex: 1, minWidth: 0 } }, [
-              h('div', { key: 's', style: { ...C.mono, whiteSpace: 'normal', wordBreak: 'break-all', fontSize: 9.5 } }, String(item.source ?? '').split(/[\\/]/).pop() || ''),
-              item.error ? h('div', { key: 'e', style: { fontSize: 9, color: TONE.error, lineHeight: 1.4 } }, item.error) : null,
+            h('div', { key: 'row', style: { display: 'flex', alignItems: 'flex-start', gap: 5 } }, [
+              h('span', { key: 'i', style: { ...C.mono, width: 18, flex: 'none' } }, `#${item.index}`),
+              h('div', { key: 'm', style: { flex: 1, minWidth: 0 } }, [
+                h('div', { key: 's', style: { ...C.mono, whiteSpace: 'normal', wordBreak: 'break-all', fontSize: 9.5 } }, String(item.source ?? '').split(/[\\/]/).pop() || ''),
+                item.error ? h('div', { key: 'e', style: { fontSize: 9, color: TONE.error, lineHeight: 1.4 } }, item.error) : null,
+              ]),
+              h('span', {
+                key: 'st',
+                style: { fontSize: 9, color: item.state === 'done' ? TONE.success : item.state === 'failed' ? TONE.error : TONE.warn, flex: 'none' },
+              }, item.state === 'done' ? '成功' : item.state === 'failed' ? '失败' : item.state === 'running' ? '处理中' : '等待'),
             ]),
-            h('span', {
-              key: 'st',
-              style: { fontSize: 9, color: item.state === 'done' ? TONE.success : item.state === 'failed' ? TONE.error : TONE.warn, flex: 'none' },
-            }, item.state === 'done' ? '成功' : item.state === 'failed' ? '失败' : item.state === 'running' ? '处理中' : '等待'),
+            item.state === 'done' ? h(ColorMapEditor, { key: 'map', item, onRemap }) : null,
           ]))),
           h('div', { key: 'log', style: C.logBox }, (logTail ?? []).join('\n') || '（暂无日志）'),
         ]) : null,
@@ -1539,11 +1617,8 @@ window.__ModuleLoader__.load({
         mode: 'batch', input: '', image: '', start: 1, count: 3, palette: 'blue',
         reuse: false, seed: 20261206, maxPixels: null, prompt: '',
       })
-      // 切色系时要判断「用户是否已自定义提示词」，但 loadPrompt 不能依赖 form.prompt
-      // （否则每敲一个字都会重建回调、触发 effect 重新拉默认值）；用 ref 读最新值。
       const formRef = useRef(form)
-      const prevDefaultPrompt = useRef('')
-      const lastPromptSlug = useRef('')
+      const promptLoaded = useRef(false)
       useEffect(() => { formRef.current = form }, [form])
 
       const showAlert = useCallback((type, title, detail = '', autoMs = 0) => {
@@ -1840,39 +1915,26 @@ window.__ModuleLoader__.load({
         return () => { alive = false; clearInterval(timer) }
       }, [selectedJob?.id])
 
-      // 提示词：按色系加载默认值
-      //
-      // P1-7 修复：切色系不再静默清空用户已输入的提示词。
-      //   - 文本框为空、或内容仍等于「上一色系的默认值」→ 清空，直接显示新色系默认值；
-      //   - 用户改过 → 保留内容并提示（「恢复默认」传 { force: true } 强制清空）。
-      // 同一色系重复调用直接跳过（选择器 onChange 与 palette effect 会各触发一次）。
+      // 默认提示词是「自由五色」，与色号库无关：首次进入时取一次，切色号库
+      // 不再重新取默认值，也不清空用户已经编辑过的提示词。
       const loadPrompt = useCallback(async (slug, options) => {
         const force = options?.force === true
-        if (!force && lastPromptSlug.current === slug) return
-        lastPromptSlug.current = slug
+        if (!force && promptLoaded.current) return
         setPromptBusy(true)
         try {
           const value = await api.get(`pcb/prompt?palette=${slug}`)
-          const nextDefault = value.prompt ?? ''
-          const lastDefault = prevDefaultPrompt.current
-          prevDefaultPrompt.current = nextDefault
-          setPrompt(nextDefault)
-          const current = formRef.current.prompt
-          const untouched = !current || String(current).trim() === '' || (lastDefault !== '' && current === lastDefault)
-          if (force || untouched) {
-            setForm((prev) => (prev.prompt === '' ? prev : { ...prev, prompt: '' }))
-          } else {
-            showAlert('warning', '已保留自定义提示词', `切换到色系「${slug}」后仍沿用你编辑过的提示词；点「恢复默认」可载入该色系默认值。`)
-          }
+          promptLoaded.current = true
+          setPrompt(value.prompt ?? '')
+          if (force) setForm((prev) => (prev.prompt === '' ? prev : { ...prev, prompt: '' }))
         } catch (error) {
-          lastPromptSlug.current = ''
+          promptLoaded.current = false
           showAlert('error', '读取提示词失败', error.message)
         } finally {
           setPromptBusy(false)
         }
       }, [showAlert])
 
-      useEffect(() => { void loadPrompt(form.palette) }, [form.palette, loadPrompt])
+      useEffect(() => { void loadPrompt(formRef.current.palette) }, [loadPrompt])
 
       // 提示词库 / 预设图库：首次进「生成参数」才拉（和 workflows 同一套懒加载）
       useEffect(() => {
@@ -2022,6 +2084,30 @@ window.__ModuleLoader__.load({
         }
       }, [refreshJobs, showAlert])
 
+      // 五色 → 板层手动调整：只重渲（Python remap），不重新生图。
+      const remapItem = useCallback(async (outDir, mapping) => {
+        try {
+          const value = await api.post('pcb/remap', { outDir, mapping })
+          const patch = {
+            color_regions: value.color_regions,
+            coverage: value.coverage,
+            fragments: value.fragments,
+            fragment_notice: value.fragment_notice,
+          }
+          const applyPatch = (job) => ({
+            ...job,
+            items: (job.items ?? []).map((it) => (it.outDir === outDir ? { ...it, ...patch } : it)),
+          })
+          setSelectedJob((prev) => (prev ? applyPatch(prev) : prev))
+          setJobs((prev) => prev.map(applyPatch))
+          showAlert('success', '五色映射已更新', '已按新映射重渲成品；不需要重新生图。', 3000)
+          return true
+        } catch (error) {
+          showAlert('error', '调整五色映射失败', error.message)
+          return false
+        }
+      }, [showAlert])
+
       const activeJob = jobs.find((j) => ['running', 'queued', 'cancel_requested'].includes(j.status)) ?? jobs[0] ?? null
       const comfy = health?.comfy
       const promptState = form.prompt && form.prompt.trim() !== '' ? '状态：已自定义' : '状态：使用默认值'
@@ -2111,7 +2197,6 @@ window.__ModuleLoader__.load({
         }) : null,
         pane === 'params' ? h(ParamsPane, {
           key: 'g', form, setForm, palettes, prompt, promptBusy, promptState,
-          onLoadPrompt: loadPrompt,
           onResetPrompt: () => {
             setForm((prev) => ({ ...prev, prompt: '' }))
             void loadPrompt(form.palette, { force: true })
@@ -2147,6 +2232,7 @@ window.__ModuleLoader__.load({
           onCancel: cancelJob, onRefresh: refreshJobs,
           onNew: () => setPane('params'),
           onDelete: deleteJob,
+          onRemap: remapItem,
         }) : null,
         h('div', { key: 'foot', style: C.footer }, [
           h('span', { key: 'comfy', style: { display: 'inline-flex', alignItems: 'center', gap: 4 } }, [

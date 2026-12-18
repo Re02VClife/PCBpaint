@@ -2,7 +2,7 @@
 
 所有响应是 `{ ok: true, value }` 或 `{ ok: false, error: { code, message } }`。
 
-写请求（`PUT /pcb/palettes`、`PUT /pcb/prompts`、`PUT /pcb/presets`、`POST /pcb/open`、`POST /pcb/import`、`POST /pcb/run`、`DELETE /pcb/jobs/:id`、`POST /pcb/jobs/:id/cancel`）必须带：
+写请求（`PUT /pcb/palettes`、`PUT /pcb/prompts`、`PUT /pcb/presets`、`POST /pcb/open`、`POST /pcb/import`、`POST /pcb/run`、`POST /pcb/remap`、`DELETE /pcb/jobs/:id`、`POST /pcb/jobs/:id/cancel`）必须带：
 
 - `X-PCB-Token: <health.token>`（先 `GET /pcb/health`）
 - `Content-Type: application/json`（`POST /pcb/import` 例外：图片的真实 MIME）
@@ -15,7 +15,7 @@
 | GET | `/pcb/health` | 服务 / 色号库 revision / ComfyUI / token |
 | GET | `/pcb/palettes` | 色号库快照 |
 | PUT | `/pcb/palettes` | `{slug, field, value, expectedRevision}` 或 `{palettes, expectedRevision}` |
-| GET | `/pcb/prompt?palette=blue` | 默认提示词 |
+| GET | `/pcb/prompt?palette=blue` | 默认提示词（自由五色；内容与 palette 无关，参数只为兼容旧客户端） |
 | GET | `/pcb/prompts` | 提示词库快照 `{revision, updatedAt, prompts}` |
 | PUT | `/pcb/prompts` | `{prompts, expectedRevision}` 整体替换 |
 | GET | `/pcb/presets` | 预设图库 `{revision, presets}`（每条带 `exists`） |
@@ -27,6 +27,7 @@
 | POST | `/pcb/open` | 在资源管理器中打开/选中 `{path, select}` |
 | POST | `/pcb/import` | 上传图片二进制，落盘到 `stateDir/imports/`，返回绝对路径 |
 | POST | `/pcb/run` | 创建任务，返回 `{jobId, status, outDir}` |
+| POST | `/pcb/remap` | `{outDir, mapping}`：按新的五色 → 板层映射重渲成品（不重新生图） |
 | GET | `/pcb/jobs` | 最近任务 |
 | GET | `/pcb/jobs/:id` | 单任务 + 日志尾部 |
 | DELETE | `/pcb/jobs/:id?purge=1` | 删除任务记录，`purge` 为真时连产物目录 |
@@ -41,7 +42,7 @@
   "image": "",              // mode=one 时必填
   "start": 1,
   "count": 3,
-  "palette": "blue",
+  "palette": "blue",         // 成品色号库（只决定最后的成品渲染颜色，不写进提示词）
   "palettes": { "3": "purple" },
   "reuse": false,
   "seed": 20261206,
@@ -50,6 +51,33 @@
   "force": false            // 忽略幂等键
 }
 ```
+
+## 五色识别与 `POST /pcb/remap`
+
+默认提示词只限定「严格 5 种颜色」，不再给具体色号；生成稿的 5 个颜色由模型自己挑。
+worker 用确定性的 Lab k-means 找出 5 个主色区并自动匹配到 5 个板层角色，结果随任务写入：
+
+```json
+{
+  "color_regions": {
+    "regions": [
+      { "id": "c1", "hex": "#F1E7D0", "share": 0.299 },
+      { "id": "c2", "hex": "#335C67", "share": 0.251 }
+    ],
+    "mapping": { "c1": "silk", "c2": "copper_mask", "c3": "substrate", "c4": "copper", "c5": "mask" },
+    "auto": true
+  }
+}
+```
+
+- `regions` 固定 5 个，`share` 是缩略图上像素占比。角色固定为
+  `silk` 丝印 / `copper` 裸铜 / `copper_mask` 铺铜阻焊 / `mask` 阻焊（无铜区）/ `substrate` 基材。
+- 每张成功产物的 `results.json` 条目和 `GET /pcb/jobs/:id` 的 `items[]` 都带 `color_regions`。
+- 手动调整：`POST /pcb/remap`，body `{ "outDir": "…\\job_xxx\\01_xxx", "mapping": { "c1": "copper", … } }`。
+  `mapping` 的键必须恰好是 5 个色区 id，值必须是 5 个互不相同的角色（一一对应）。
+  成功后重新分层/渲染 5 张成品 PNG，并同步更新 `_work/color_regions.json`、`results.json`
+  与 JobService 里引用该目录的任务条目（`auto` 变为 `false`）；**不会重新调用 ComfyUI**。
+- 输出目录必须已有 `_work/color_regions.json`（新版本任务）；旧任务没有该字段，前端不显示编辑入口。
 
 ## `PUT /pcb/prompts` 参数
 

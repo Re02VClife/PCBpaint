@@ -9,6 +9,9 @@ import { appendJsonLine, appendTextLimited, readJson, writeJsonAtomic } from '..
 const TERMINAL = new Set(['done', 'failed', 'canceled', 'interrupted'])
 const LOG_LIMIT = 2 * 1024 * 1024
 const KEEP_JOBS = 50
+// 2026-12-18：默认提示词改成自由五色，产物多了 color_regions / 5 张 PNG。
+// 加进幂等键，避免新提交命中旧链路（固定色号提示词）的已完成任务而不真跑。
+const PIPELINE_REVISION = 'free-five-v1'
 
 function nowIso() {
   return new Date().toISOString()
@@ -100,7 +103,7 @@ export class JobService {
 
   _key(request) {
     const { force: _force, ...rest } = request
-    return hash({ ...rest, palettePath: this.config.palettePath })
+    return hash({ ...rest, palettePath: this.config.palettePath, pipeline: PIPELINE_REVISION })
   }
 
   _persist(job) {
@@ -296,6 +299,7 @@ export class JobService {
               outDir: item.out_dir,
               coverage: item.coverage,
               fragments: item.fragments,
+              color_regions: item.color_regions ?? null,
               elapsed_s: item.elapsed_s,
             })
           }
@@ -344,6 +348,7 @@ export class JobService {
         outDir: item.out_dir,
         coverage: item.coverage,
         fragments: item.fragments,
+        color_regions: item.color_regions ?? null,
         error: item.error ?? null,
       })
     }
@@ -368,6 +373,29 @@ export class JobService {
     await this._persist(job)
     await this.handles.get(jobId)?.cancel()
     return job
+  }
+
+  /** 手动改五色映射后，把 Python 重渲的指标写回引用该输出目录的任务条目。 */
+  async updateItemByOutDir(outDir, patch) {
+    const target = resolve(String(outDir ?? ''))
+    const same = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b)
+    const changed = []
+    for (const job of this.jobs.values()) {
+      let touched = false
+      for (const item of job.items ?? []) {
+        if (!item?.outDir) continue
+        let current = ''
+        try { current = resolve(String(item.outDir)) } catch { continue }
+        if (!same(current, target)) continue
+        Object.assign(item, patch)
+        touched = true
+      }
+      if (touched) {
+        await this._persist(job)
+        changed.push(job.id)
+      }
+    }
+    return changed
   }
 
   get(jobId) {

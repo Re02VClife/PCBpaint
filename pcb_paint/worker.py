@@ -1,13 +1,16 @@
-"""单张 / 批量工作流：原图 → Qwen 四色重绘 → 分层 → 4 张 PNG。
+"""单张 / 批量工作流：原图 → Qwen 自由五色重绘 → 识色 → 分层 → 5 张 PNG。
 
 与 ``scripts/batch_to_png.py`` 的区别：本模块是插件形态，色号来自可编辑的
-:class:`pcb_paint.palette.PaletteLibrary`，输出 5 色语义（基材/裸铜/铺铜阻焊/
-阻焊/丝印）里实际用到的 4 种。
+:class:`pcb_paint.palette.PaletteLibrary`。生成稿的 5 个颜色由模型自选，
+:mod:`pcb_paint.regions` 负责找出 5 个色区并匹配到 5 个板层语义位；色号库
+只决定最终的成品渲染色（丝印/铜/露铜/基材 + 阻焊底色）。
 """
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import os
 import time
 import traceback
 from dataclasses import dataclass, field
@@ -25,6 +28,15 @@ from pcb_art.log import NullLogger
 from pcb_art.pipeline import PipelineOptions, generate_layers
 
 from .palette import PcbPalette
+from .regions import (
+    auto_assign,
+    build_color_meta,
+    color_regions_payload,
+    detect_regions,
+    palette_from_snapshot,
+    quantize_palette,
+    validate_mapping,
+)
 
 DPI = 542.0
 FILES = {
@@ -69,6 +81,8 @@ class BatchResult:
     canvas: list[int] = field(default_factory=list)
     coverage: dict[str, float] = field(default_factory=dict)
     fragments: dict[str, int] = field(default_factory=dict)
+    #: 五色识色结果 {regions:[{id,hex,share}], mapping:{id:role}, auto:bool}
+    color_regions: dict[str, Any] = field(default_factory=dict)
     #: 超过提示线的图层与块数（只提示，不判失败——还原优先）
     fragment_notice: dict[str, int] = field(default_factory=dict)
     generate_s: float = 0.0
@@ -89,6 +103,7 @@ class BatchResult:
             "canvas": self.canvas,
             "coverage": self.coverage,
             "fragments": self.fragments,
+            "color_regions": self.color_regions,
             "fragment_notice": self.fragment_notice,
             "generate_s": self.generate_s,
             "layers_s": self.layers_s,
@@ -185,7 +200,15 @@ def render_outputs(layer_dir: Path, palette: PcbPalette, out_dir: Path) -> dict[
     }
 
 
-def pipeline_options(size: tuple[int, int], palette: PcbPalette, cfg: Config, *, dpi: float = DPI) -> PipelineOptions:
+def pipeline_options(
+    size: tuple[int, int],
+    palette: PcbPalette,
+    cfg: Config,
+    *,
+    dpi: float = DPI,
+    quantize_palette: dict[str, str] | None = None,
+    quantize_max_distance: float | None = None,
+) -> PipelineOptions:
     """按 ``config.yaml`` 的 ``pipeline`` / ``texture`` 段构造选项。
 
     这里以前把 ``style`` 写死成 ``exact``、``tonal_screen`` 与 ``texture`` 全关，
@@ -201,15 +224,20 @@ def pipeline_options(size: tuple[int, int], palette: PcbPalette, cfg: Config, *,
     w, h = size
     style = (cfg.pipeline_style or "exact").strip().lower()
     is_exact = style == "exact"
+    quantize_cfg = cfg.quantize
+    if quantize_max_distance is not None:
+        quantize_cfg = dataclasses.replace(cfg.quantize, max_distance=float(quantize_max_distance))
     return PipelineOptions(
         board_width_mm=w / dpi * 25.4,
         board_height_mm=h / dpi * 25.4,
         dpi=int(round(dpi)),
-        palette=dict(palette.quantize_map()),
+        # 自由五色：量化目标换成生成稿里识别出的 5 个代表色（按 mapping 填槽），
+        # 色号库只负责最后的成品渲染（render_outputs 的 palette.render_map）。
+        palette=dict(quantize_palette or palette.quantize_map()),
         texture_enabled=bool(cfg.texture.enabled) and not is_exact,
         halftone_pitch_mm=cfg.texture.halftone_pitch_mm,
         halftone_dot_mm=cfg.texture.halftone_dot_mm,
-        quantize=cfg.quantize,
+        quantize=quantize_cfg,
         validation=cfg.validation,
         texture_layers=() if is_exact else tuple(cfg.texture.layers),
         style=style,
@@ -282,18 +310,49 @@ def run_one(
         fitted = work / "fitted.png"
         fit_generated(generated, size).save(fitted)
 
+        # 五色识色：识别 5 个色区，再自动匹配 5 个板层角色。复用生成稿时保留
+        # 上次（可能是手动调过的）mapping，不因重跑分层而重置用户的选择。
+        meta_path = work / "color_regions.json"
+        regions: list[dict[str, Any]] | None = None
+        mapping: dict[str, str] | None = None
+        auto = True
+        if (reuse or skip_generate) and meta_path.exists():
+            try:
+                previous = json.loads(meta_path.read_text(encoding="utf-8"))
+                old_regions = previous.get("regions") or []
+                old_ids = [str(r["id"]) for r in old_regions]
+                if len(old_ids) == 5:
+                    mapping = validate_mapping(previous.get("mapping"), old_ids)
+                    regions = [dict(r) for r in old_regions]
+                    auto = bool(previous.get("auto", True))
+            except (OSError, ValueError, KeyError, TypeError):
+                regions = None
+                mapping = None
+        if regions is None or mapping is None:
+            regions = detect_regions(fitted)
+            mapping = auto_assign(regions, palette)
+            auto = True
+        meta = build_color_meta(regions, mapping, palette, auto=auto, source=str(source))
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
         layer_dir = work / "layers"
         t0 = time.time()
         try:
             generate_layers(
-            fitted,
-            layer_dir,
-            pipeline_options(size, palette, cfg, dpi=dpi),
-            logger=NullLogger(),
-            # 网点的明度取自**原图**而不是生成图：生成图是平涂的，明度只有几级，
-            # 拿它分档每片区域都是均匀点阵；原图有完整明暗，才撑得起七档疏密。
-            luminance_source=source,
-        )
+                fitted,
+                layer_dir,
+                pipeline_options(
+                    size, palette, cfg, dpi=dpi,
+                    quantize_palette=quantize_palette(regions, mapping),
+                    # 量化目标就是生成稿识别出的 5 个代表色；用足够大的 ΔE 阈值
+                    # 让每个像素都归到最近的色区（分类本身已经由 k-means 完成）。
+                    quantize_max_distance=999.0,
+                ),
+                logger=NullLogger(),
+                # 网点的明度取自**原图**而不是生成图：生成图是平涂的，明度只有几级，
+                # 拿它分档每片区域都是均匀点阵；原图有完整明暗，才撑得起七档疏密。
+                luminance_source=source,
+            )
         except Exception as exc:  # noqa: BLE001
             # pipeline 在写 PNG 之后才做几何校验；PNG 齐了就当分层完成
             if not all((layer_dir / name).exists() for name in FILES.values()):
@@ -305,6 +364,7 @@ def run_one(
         result.canvas = metrics["canvas"]
         result.coverage = metrics["coverage"]
         result.fragments = metrics["fragments"]
+        result.color_regions = color_regions_payload(regions, mapping, auto)
         # 碎片只提示、不管制：超过提示线记一笔，`ok` 仍然是 True。
         # 原则是还原原图优先——exact 语义下块数多只是细节多的代价。
         notice_limit = int(cfg.validation.max_fragments)
@@ -323,9 +383,10 @@ def run_one(
                 "source": str(source),
                 "status": "success",
                 "out_dir": str(out_dir),
-                "outputs": ["00_转换图.png", "01_分层_丝印.png", "02_分层_铜.png", "03_分层_露铜.png"],
+                "outputs": ["00_转换图.png", "01_分层_丝印.png", "02_分层_铜.png", "03_分层_露铜.png", "04_分层_基材.png"],
                 "coverage": result.coverage,
                 "fragments": result.fragments,
+                "color_regions": result.color_regions,
                 "elapsed_s": result.elapsed_s,
             })
         else:
@@ -337,6 +398,122 @@ def run_one(
                 "elapsed_s": result.elapsed_s,
             })
     return result
+
+
+def _same_path(a: str | Path, b: str | Path) -> bool:
+    try:
+        return os.path.normcase(str(Path(a).resolve())) == os.path.normcase(str(Path(b).resolve()))
+    except OSError:
+        return False
+
+
+def _update_results_json(out_dir: Path, patch: dict[str, Any]) -> bool:
+    """把手动调整后的五色映射 / 覆盖率写回所在批次的 results.json。"""
+    candidates = [out_dir.parent / "results.json", out_dir / "results.json"]
+    updated = False
+    seen: set[str] = set()
+    for path in candidates:
+        try:
+            key = os.path.normcase(str(path.resolve()))
+        except OSError:
+            continue
+        if key in seen or not path.exists():
+            continue
+        seen.add(key)
+        try:
+            rows = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(rows, list):
+            continue
+        changed = False
+        for row in rows:
+            if isinstance(row, dict) and row.get("out_dir") and _same_path(row["out_dir"], out_dir):
+                row.update(patch)
+                changed = True
+        if changed:
+            path.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
+            updated = True
+    return updated
+
+
+def remap_one(
+    out_dir: Path,
+    mapping: dict[str, str],
+    *,
+    cfg: Config | None = None,
+    dpi: float = DPI,
+) -> dict[str, Any]:
+    """按新的「色区 → 板层」映射重新分层、渲染成品（不重新生图）。
+
+    读 ``_work/color_regions.json`` 里保存的 5 个色区与色号库快照，校验映射是
+    5 个色区 ↔ 5 个角色的一一对应，然后重跑 generate_layers / render_outputs，
+    并更新 color_regions.json 与所在批次的 results.json。
+    """
+    out_dir = Path(out_dir)
+    work = out_dir / "_work"
+    meta_path = work / "color_regions.json"
+    if not meta_path.exists():
+        raise FileNotFoundError(f"这个输出目录没有五色识色记录：{meta_path}")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    regions = [dict(r) for r in (meta.get("regions") or [])]
+    ids = [str(r["id"]) for r in regions]
+    if len(ids) != 5:
+        raise ValueError(f"color_regions.json 里的色区不是 5 个（收到 {len(ids)} 个）")
+    norm = validate_mapping(mapping, ids)
+    palette = palette_from_snapshot(meta.get("palette") or {})
+    fitted = work / "fitted.png"
+    if not fitted.exists():
+        raise FileNotFoundError(f"缺少已归一化的生成稿：{fitted}")
+    size = image_size(fitted)
+    cfg = cfg or load_config()
+    layer_dir = work / "layers"
+    source = meta.get("source")
+    lum = Path(source) if source else None
+    pipeline_error: str | None = None
+    try:
+        generate_layers(
+            fitted,
+            layer_dir,
+            pipeline_options(
+                size, palette, cfg, dpi=dpi,
+                quantize_palette=quantize_palette(regions, norm),
+                quantize_max_distance=999.0,
+            ),
+            logger=NullLogger(),
+            luminance_source=lum if lum is not None and lum.exists() else None,
+        )
+    except Exception as exc:  # noqa: BLE001
+        if not all((layer_dir / name).exists() for name in FILES.values()):
+            raise
+        pipeline_error = f"{type(exc).__name__}: {str(exc)[:300]}"
+    metrics = render_outputs(layer_dir, palette, out_dir)
+    notice_limit = int(cfg.validation.max_fragments)
+    fragment_notice = {
+        key: count for key, count in metrics["fragments"].items() if count > notice_limit
+    }
+    payload = color_regions_payload(regions, norm, False)
+    meta["mapping"] = norm
+    meta["auto"] = False
+    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    _update_results_json(out_dir, {
+        "palette": palette.slug,
+        "coverage": metrics["coverage"],
+        "fragments": metrics["fragments"],
+        "fragment_notice": fragment_notice,
+        "color_regions": payload,
+    })
+    return {
+        "ok": True,
+        "out_dir": str(out_dir),
+        "palette": palette.slug,
+        "canvas": metrics["canvas"],
+        "coverage": metrics["coverage"],
+        "fragments": metrics["fragments"],
+        "fragment_notice": fragment_notice,
+        "color_regions": payload,
+        "pipeline_error": pipeline_error,
+    }
 
 
 def parse_plan(text: str) -> dict[int, str]:

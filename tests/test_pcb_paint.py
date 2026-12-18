@@ -118,11 +118,13 @@ def test_render_outputs_writes_four_png(tmp_path: Path) -> None:
     assert tuple(substrate_png[31, 20]) == (*_rgb("#AEAE67"), 255)
 
 
-def test_prompt_uses_card_colors(tmp_path: Path) -> None:
+def test_prompt_is_free_five_color(tmp_path: Path) -> None:
     lib = _lib(tmp_path)
     prompt = lib.get("purple").prompt()
-    assert "#80095A" in prompt
-    assert "#1A001F" in prompt
+    assert prompt == lib.get("blue").prompt(), "默认提示词不应再随色号库变化"
+    assert "5 种颜色" in prompt and "自由决定" in prompt
+    assert "原图" in prompt
+    assert "#" not in prompt, "自由五色提示词不应出现固定十六进制色号"
 
 
 def test_preview_image(tmp_path: Path) -> None:

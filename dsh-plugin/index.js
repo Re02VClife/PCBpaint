@@ -20,6 +20,7 @@ import { PaletteService } from './lib/services/palette-service.js'
 import { PresetService } from './lib/services/preset-service.js'
 import { PromptLibraryService } from './lib/services/prompt-library-service.js'
 import { PromptService } from './lib/services/prompt-service.js'
+import { RegionsService } from './lib/services/regions-service.js'
 import { WorkflowService } from './lib/services/workflow-service.js'
 import { PathGuard } from './lib/security/path-guard.js'
 import { registerRoutes } from './lib/routes.js'
@@ -48,6 +49,7 @@ export function apply(ctx, rawConfig) {
     gallery: new GalleryService({ config, paths }),
     imports: new ImportService(config),
     comfy: new ComfyService(config),
+    regions: new RegionsService({ config, paths }),
     jobs: new JobService({ config, runner: new PythonRunner(config), logger: ctx.logger }),
   }
 

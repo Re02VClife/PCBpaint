@@ -22,7 +22,7 @@ from .palette import (
     PcbPalette,
     preview_image,
 )
-from .worker import DPI, EventSink, parse_plan, run_batch, run_one
+from .worker import DPI, EventSink, parse_plan, remap_one, run_batch, run_one
 from .art import run_art
 
 app = typer.Typer(
@@ -268,6 +268,22 @@ def cmd_art(
         console.print(f"[red]失败：{type(exc).__name__}: {exc}[/red]")
         raise typer.Exit(1) from exc
     console.print(f"完成：{dest}")
+
+
+@app.command("remap")
+def cmd_remap(
+    out_dir: Annotated[Path, typer.Argument(help="单张输出目录（含 _work/color_regions.json）")],
+    mapping_json: Annotated[str, typer.Option("--mapping-json", help='{"c1":"silk", ...} 的五色 → 板层映射')],
+    config: CFG_OPT = None,
+) -> None:
+    """按新的五色 → 板层映射重渲成品（不重新生图）；stdout 输出 JSON 结果。"""
+    try:
+        mapping = json.loads(mapping_json)
+        result = remap_one(out_dir, mapping, cfg=load_config(config))
+    except Exception as exc:  # noqa: BLE001
+        typer.echo(f"{type(exc).__name__}: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == "__main__":

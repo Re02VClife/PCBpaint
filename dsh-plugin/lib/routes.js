@@ -230,6 +230,21 @@ async function dispatch(req, res, services, url, origin) {
     return
   }
 
+  if (path === '/pcb/remap') {
+    if (!requireMethod(req, res, ['POST'])) return
+    assertWrite()
+    const body = await readJsonBody(req, services.config.requestBodyLimitBytes)
+    const result = await services.regions.remap({ outDir: body.outDir, mapping: body.mapping })
+    const updatedJobs = await services.jobs.updateItemByOutDir(result.out_dir ?? body.outDir, {
+      color_regions: result.color_regions,
+      coverage: result.coverage,
+      fragments: result.fragments,
+      fragment_notice: result.fragment_notice,
+    })
+    ok(res, { ...result, updatedJobs })
+    return
+  }
+
   if (path === '/pcb/jobs') {
     if (!requireMethod(req, res, ['GET'])) return
     ok(res, { jobs: services.jobs.list().map(jobView) })

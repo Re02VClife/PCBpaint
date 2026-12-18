@@ -2,19 +2,19 @@
 
 > 给后续接手的 agent / 维护者。只写「改代码前必须知道的事实」和「改完怎么验」，
 > 用户文档看 `README.md`，接口契约看 `docs/CONTRACT.md`。
-> 事实快照：**2026-12-10**（V1.3.2 / 509 个测试 / 色号库 revision 5 / 11 套 / 碎片只提示）。
+> 事实快照：**2026-12-18**（V1.3.2 / 514 个测试 / 色号库 revision 5 / 11 套 / 碎片只提示）。
 
 ---
 
 ## 1. 一句话与四层职责
 
 把一张插画变成**可以直接打样**的 PCB 艺术画：
-`参考图 → Qwen 生图 → 四色量化 → 丝印/铜/开窗三层 → 嘉立创 EDA 写板 → Gerber 数值验收`。
+`参考图 → Qwen 自由五色生图 → 自动识色 + 匹配板层 / 量化 → 丝印/铜/开窗/基材 → 嘉立创 EDA 写板 → Gerber 数值验收`。
 
 | 层 | 位置 | 只负责 |
 |---|---|---|
 | 核心流水线 | `pcb_art/` | 状态机、审批、量化、矢量化、写板、Gerber 审计、闸门 |
-| 批量插件 | `pcb_paint/` | 一张图 → 4 个 PNG + 可编辑色号库；`python -m pcb_paint` |
+| 批量插件 | `pcb_paint/` | 一张图 → 5 个 PNG + 可编辑色号库；`python -m pcb_paint` |
 | 右侧栏 UI | `dsh-plugin/` | DSH 插件：色号库 / 生成参数 / 图库 / 运行记录；`/pcb/*` 路由 + 2 个模型工具 |
 | 物料与知识 | `palettes/` `workflows/` `skills/` `config.yaml` | 色号库、ComfyUI 工作流与节点映射、4 个 Skill、唯一配置源 |
 
@@ -26,17 +26,17 @@
 
 ```powershell
 .\.venv\Scripts\python.exe -m pcb_art doctor          # 配置 / ComfyUI / EDA 三块状态
-.\.venv\Scripts\python.exe -m pytest                  # 期望 508 passed, 1 skipped（合计 509）
+.\.venv\Scripts\python.exe -m pytest                  # 期望 513 passed, 1 skipped（合计 514）
 .\.venv\Scripts\python.exe -m pcb_paint palettes list # 期望 12 行（见 §8 坑 3）
 ```
 
-当前基线（2026-12-09）：ComfyUI **在线（0.47.5，RTX 3080）**、EDA **4.1.126 daemon 正常**、
+当前基线（2026-12-18）：ComfyUI **在线（0.47.5，RTX 3080）**、EDA **4.1.126 daemon 正常**、
 `palettes/pcb_colors.json` **revision 5 / 11 套**、工作区干净（最近交付见 §11）。
 
-> 测试统计：`pytest -q` 实际输出 **508 passed, 1 skipped**（合计 509）。
+> 测试统计：`pytest -q` 实际输出 **513 passed, 1 skipped**（合计 514）。
 > 注意 `pyproject.toml` 的 `addopts` 已含 `-q`，命令行再加 `-q` 等于 `-qq`，
 > **会吞掉最后的统计行**；要看汇总用 `.\.venv\Scripts\python.exe -m pytest`（不带 `-q`）
-> 或 `-o addopts=""`。README 已同步为 509 项。
+> 或 `-o addopts=""`。
 
 ---
 
@@ -56,8 +56,9 @@ pcb_art/                # 核心。改行为优先在这里，不要动 plugins
 
 pcb_paint/
   palette.py            # 色号库：5 语义位 / 增删改 / 色卡预览 / 提示词
-  worker.py             # 单张/批量：生成 → 分层 → 4 PNG + JSONL 事件
-  cli.py                # one / batch / palettes
+  regions.py            # 自由五色的 5 个色区识别 + 自动匹配板层 + mapping 校验
+  worker.py             # 单张/批量：生成 → 识色 → 分层 → 5 PNG；remap_one 只重渲
+  cli.py                # one / batch / palettes / art / remap
 
 dsh-plugin/
   index.js              # 装配 9 个 Service + 注册路由与工具
@@ -135,10 +136,22 @@ projects/                # 运行产物，不进 git
 - 不要只改文件不改 revision：UI 的乐观锁会认为没变化。
 
 ### 5.5 改提示词 / 生成参数
-- 色系默认提示词在 `pcb_paint/palette.py`（`prompt` 系列）；UI 的「提示词配置」展示默认值并可覆盖。
-  **切色系不再清空用户输入**（2026-12-09 修 P1-7）：文本框非空且不等于旧默认值时保留并提示。
+- 默认提示词是 `pcb_paint/palette.py` 的 `FREE_COLOR_PROMPT`，`PcbPalette.prompt()` 直接返回它，
+  **与色号库无关**（2026-12-18 改）：只限定「严格 5 种颜色」，不写任何十六进制色号 / 色相 / 板层，
+  保留原图人物特征、姿态、构图。改提示词时不要把固定色号或 `self.hint` 塞回去。
+- 生成后 `pcb_paint/regions.py` 用确定性 Lab k-means 找 5 个色区；`auto_assign` 按色号库
+  `quantize_map()` 的 Lab 距离一一匹配 5 个角色（5! = 120 全枚举，平票按色区 id）。
+  `_work/color_regions.json` 存 `regions / mapping / auto / palette 快照 / source`。
+- 手动改映射：UI「运行记录」→ 作品「五色 → 板层」→ `POST /pcb/remap` → `worker.remap_one`：
+  用保存的 5 个色区当量化目标、用 mapping 决定 `white/red_purple/black_purple/gold/substrate`，
+  只重跑 generate_layers / render_outputs，**不重新生图、不改 generated.png**；`reuse` 时保留已有 mapping。
+- 自由五色下量化 `max_distance=999`（目标就是 k-means 的 5 个中心，让像素归到最近色区），
+  不要改 `config.yaml` 里给旧链路用的 `quantize.max_distance: 45`。
+- `results.json` / 任务 item 的 `color_regions` 形状：
+  `{regions:[{id,hex,share}], mapping:{id:role}, auto:bool}`；角色固定 `silk/copper/copper_mask/mask/substrate`。
+- 切色号库不再重新取默认提示词、不清空用户编辑（默认提示词本身与色系无关）。
 - 用户自存的多套提示词在 `stateDir/prompts.json`（`GET/PUT /pcb/prompts`，带 revision 乐观锁），
-  与「色系默认提示词」是两回事，别混。
+  与「自由五色默认提示词」是两回事，别混。
 - ComfyUI 工作流与节点映射在 `workflows/`；`/pcb/workflows` 会校验映射，无效时前端禁用启动。
 
 ### 5.6 加测试
@@ -151,9 +164,9 @@ projects/                # 运行产物，不进 git
 
 | 改了什么 | 必须跑 / 看什么 |
 |---|---|
-| Python 任意模块 | `pytest`（508 passed, 1 skipped）、`pcb_art doctor` |
+| Python 任意模块 | `pytest`（513 passed, 1 skipped）、`pcb_art doctor` |
 | `state.py` / 审批 | `pytest tests/test_state.py`，并手工确认旧审批会失效 |
-| 分层 / 输出 | `pcb_paint one` 一张，检查 4 PNG 尺寸=原图、三个分层 RGBA、转换图 RGB |
+| 分层 / 输出 | `pcb_paint one` 一张，检查 5 PNG 尺寸=原图、分层 RGBA、转换图 RGB；`tests/test_color_regions.py` 覆盖识色 + 自动匹配 + remap |
 | UI（client.js） | 打开右侧栏四 tab 截图；深色主题下对比度；1024 视口 tab 不折行 |
 | 路由 / 安全 | 无 cookie、错 Origin、非法 JSON 应 4xx 而非 500；路径穿越应 403 |
 | 色号库 | `revision +1`、11 套、每套 5 个字段；UI 与 `pcb_paint palettes list` 一致 |
@@ -175,7 +188,7 @@ projects/                # 运行产物，不进 git
 
 ```powershell
 .\.venv\Scripts\python.exe -m compileall -q pcb_art pcb_paint   # 语法/导入级检查
-.\.venv\Scripts\python.exe -m pytest                            # 508 passed, 1 skipped
+.\.venv\Scripts\python.exe -m pytest                            # 513 passed, 1 skipped
 ```
 
 动了 `dsh-plugin/` 再补一条 JS 语法检查：`node --check dsh-plugin/client.js`（`index.js` 是 ESM，
@@ -253,6 +266,9 @@ git log --oneline -1 origin/main  # 必须是本次 commit
     新增类似产物目录时同步补 `.gitignore`，否则一次 `add -A` 就会把它们推上 GitHub。
     另：跑 e2e 会真实读写 `palettes/pcb_colors.json` / `prompts.json` / `presets.json`，
     收尾要还原（色号库是 git 跟踪文件，`git checkout -- palettes/pcb_colors.json` 即可复位 revision）。
+14. **旧产物没有五色映射**：2026-12-18 前的任务 / `projects/` 产物没有 `_work/color_regions.json`，
+    `/pcb/remap` 会报错，前端也不显示「五色 → 板层」入口（只有新链路任务才有 `color_regions`）。
+    旧任务要走新流程必须重新生成（或 `reuse` 重跑会补识色，但旧 pytest 里的 4 PNG 断言要改成 5 张）。
 
 ---
 
@@ -266,12 +282,13 @@ git log --oneline -1 origin/main  # 必须是本次 commit
 ### 9.2 `pcb_paint` 命令
 
 `one <图> -p <slug> -o <目录>` ｜ `batch -i <目录> -o <目录> --start --count --palettes --default-palette`
+｜ `art <图> -o <目录>` ｜ `remap <目录> --mapping-json '{"c1":"silk",...}'`
 ｜ `palettes list|show|set|add|remove|preview|prompt`
 
 ### 9.3 `/pcb/*` 路由
 
 `probe` `health` `palettes`(GET/PUT) `prompt` `prompts`(GET/PUT) `presets`(GET/PUT) `workflows`
-`gallery` `comfy` `file` `open`(POST) `import`(POST) `run`(POST) `jobs` `jobs/:id`(GET/DELETE) `jobs/:id/cancel`
+`gallery` `comfy` `file` `open`(POST) `import`(POST) `run`(POST) `remap`(POST) `jobs` `jobs/:id`(GET/DELETE) `jobs/:id/cancel`
 
 > `DELETE /pcb/jobs/:id?purge=1` 是软删记录（可选连产物一起删，服务端只允许删 `outputDir/<id>` 这一层）；
 > 运行中的任务返回 409 `job_active`。`POST /pcb/open` 调资源管理器打开/选中，
@@ -283,7 +300,8 @@ git log --oneline -1 origin/main  # 必须是本次 commit
 ```
 projects/<name>/           source/ prompts/ previews/ final/ layers/ eda/ reports/ project_state.json
 <palette outputDir>/<job_id>/<NN>_<stem>/
-  00_转换图.png 01_分层_丝印.png 02_分层_铜.png 03_分层_露铜.png  _work/{generated.png,prompt.md}
+  00_转换图.png 01_分层_丝印.png 02_分层_铜.png 03_分层_露铜.png 04_分层_基材.png
+  _work/{generated.png,fitted.png,prompt.md,color_regions.json,layers/}
 stateDir/jobs/<job_id>/   job.json  events.jsonl  stdout.log  stderr.log
 stateDir/imports/         <时间戳>_<原文件名>   （浏览器形态 / 剪贴板截图的兜底副本）
 stateDir/prompts.json     用户自存的多套提示词
@@ -304,10 +322,11 @@ stateDir/presets.json     收藏的固定图库目录
 
 ---
 
-## 11. 最近交付（2026-12-09）
+## 11. 最近交付（2026-12-18）
 
 | commit | 内容 |
 |---|---|
+| （本次） | 自由五色：默认图生图提示词改为「以原图为准、严格 5 色、色号自选（不写任何 hex / 色相 / 板层）」，`PcbPalette.prompt()` 与色号库脱钩；新增 `pcb_paint/regions.py` 用确定性 Lab k-means 识别 5 个色区并按 Lab 距离自动匹配 5 个板层角色；`worker` 改用量色目标为识别色的量化 + 色号库真实色渲染，产物 / 事件新增 `color_regions`；新增 `pcb_paint remap` / `POST /pcb/remap` / `RegionsService`：手动改 `mapping` 即重渲（不重生图），`reuse` 保留手动 mapping；UI「运行记录」加「五色 → 板层」折叠编辑器；测试 508→513 passed。 |
 | （本次 3） | 碎片策略改为「只提示不管制」：`max_fragments` 400→**30000** 并从上限变提示线；`validators` 的 `fragment_count` error→warning；Gate A 该项恒 `PASS`（超线只写"仅提示"）；`pcb_paint` 新增 `fragment_notice` 字段 + 一行提示；exact 的 demote 集去掉 `fragment_count`；新增 `tests/test_gates.py` 锁住该行为。版本 1.3.2 |
 | （本次 2） | 仓库转公开后的脱敏：`C:\Users\<用户名>` → `%USERPROFILE%` / `<你的用户名>`（docs 4 个文件 8 处）、`eda_adapter.DEFAULT_EASYEDA_BIN` 改用 `Path.home()`（行为等价）、`dsh-plugin/lib/config.js` 的 DEFAULTS 改为基于 cwd 推导（不含机器路径）、`dsh-plugin/docs/API.md` 与 README/DETAIL 的示例路径换成占位符；版本 1.3.1、插件 0.1.1 |
 | （本次） | README 重写：整体框架 / 设备支持矩阵 / 部署流程 / 容量预算 / 9 张界面截图（`docs/images/ui/`）/ 端到端演示（`docs/images/demo/`）；版本号 1.0.0 → 1.3.0；`.gitignore` 加 `dist/` `build/` `*.egg-info/`；首发 Releases（源码包 + wheel/sdist + 插件 bundle + 演示产物） |
@@ -343,4 +362,3 @@ stateDir/presets.json     收藏的固定图库目录
 
 改动后自检并更新本文，同步头部日期/版本：模块或目录变化、数据流或 Excel 约束变化、
 文档与实际不符、命令/端口/版本变化。只写长期有效的约定，细节留给其他相关文档
-

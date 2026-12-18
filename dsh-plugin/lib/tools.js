@@ -78,7 +78,9 @@ export function registerTools(ctx, services) {
   ctx.tools.register({
     name: 'pcb_render',
     description:
-      '批量把插画转成 PCB 艺术画：每张图 4 个 PNG（00_转换图 + 01/02/03 分层），尺寸跟随原图。'
+      '批量把插画转成 PCB 艺术画：每张图 5 个 PNG（00_转换图 + 01/02/03/04 分层），尺寸跟随原图。'
+      + '默认提示词是自由五色（只限定 5 色，不限色号），生成后自动识别 5 个色区并匹配板层角色；'
+      + '映射结果在任务 items[].color_regions，可在 UI「运行记录」里手动调整（POST /pcb/remap）。'
       + 'action=run 启动任务（异步，立即返回 jobId），action=status 查询进度，action=cancel 取消。'
       + '任务落盘在 stateDir/jobs/<jobId>，输出在 outputDir/<jobId>/<NN>_<stem>；同参数重复调用会命中幂等键、不会重复跑。'
       + '需要 ComfyUI 在线（http://127.0.0.1:8188）；单张约 40 秒。',
@@ -93,7 +95,7 @@ export function registerTools(ctx, services) {
         image: { type: 'string', description: '单张：图片路径' },
         start: { type: 'integer', description: '批量起始序号（按文件名排序，1 起）' },
         count: { type: 'integer', description: '批量张数' },
-        palette: { type: 'string', description: '默认色系 slug' },
+        palette: { type: 'string', description: '成品色号库 slug（只决定成品渲染颜色）' },
         palettes: { type: 'object', additionalProperties: { type: 'string' }, description: '按序号的色系覆盖，如 {"3":"blue"}' },
         prompt: { type: 'string', description: '覆盖提示词（可选）' },
         reuse: { type: 'boolean', description: '复用已有生成稿' },

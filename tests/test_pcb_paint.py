@@ -12,6 +12,7 @@ from pcb_art.color_quantize import srgb_to_lab
 from pcb_paint.palette import (
     CARD_PALETTES,
     FIELDS,
+    FREE_COLOR_PROMPT,
     PaletteLibrary,
     PcbPalette,
     preview_image,
@@ -124,7 +125,42 @@ def test_prompt_is_free_five_color(tmp_path: Path) -> None:
     assert prompt == lib.get("blue").prompt(), "默认提示词不应再随色号库变化"
     assert "5 种颜色" in prompt and "自由决定" in prompt
     assert "原图" in prompt
+    assert "平涂" in prompt and "硬边色块" in prompt, "默认提示词应吸收平涂风格共性"
     assert "#" not in prompt, "自由五色提示词不应出现固定十六进制色号"
+
+
+def test_style_prompt_doc_covers_all_reference_images() -> None:
+    repo = Path(__file__).resolve().parents[1]
+    doc = (repo / "docs/style-prompts/平涂风格.md").read_text(encoding="utf-8")
+    assert FREE_COLOR_PROMPT.strip() in doc, "文档里的共性提示词必须与代码同步"
+    names = [
+        "090f2484757f07ab7affa5888e062fe41580380943.png",
+        "0a269f91-a6ef-4c38-9cf8-b85e43cee7da.png",
+        "1740076578895.jpg",
+        "1792977202469.jpeg",
+        "479e7636-7697-4d8a-ac08-9f17931c3fd1.png",
+        "508ad6426da9ae83be7ecf30bb86e2b01580380943.png",
+        "6e701fc5-e852-41fe-bff0-96b327b9d4f3.png",
+        "a241f5653f4befd62645a82c900ad75f1580380943.png",
+        "a9b1a50f-3ba0-46fb-9902-dd22e9cd2302.png",
+        "b63bb769ece4625c7ba253d42931d27d1580380943.png",
+        "Camera_1040g3k031bt4tooj0e005p959hpaj8pekbplfsg.jpg",
+        "Camera_XHS_17497179528011040g00831hrs1ubhj4005pp8kah21cdcj5qo098.jpg",
+        "Camera_XHS_17646812008651040g2sg31jhtpdot32605p360jm3otcusksea28.jpg",
+        "Camera_XHS_17646812108661040g2sg31jhtpdot324g5p360jm3otcul3nalq0.jpg",
+        "Camera_XHS_17759744534331040g2sg31ir9g3jg1ed048t18ajo3g53fjkbgg8.jpg",
+        "Camera_XHS_17791767293471040g2sg3205djt7el4i05plgrm17c1v5otrt2s8.jpg",
+        "Camera_XHS_17892143428421040g2sg3203c5a7d3qig5po3f867c5pq3vlg3p0.jpg",
+        "Camera_XHS_17925265874261040g2sg326fbk81nl82g5p4dgaik6l9o9uh68uo.jpg",
+        "Camera_XHS_1792745970825notes_pre_post_1040g3k8326kt14iikq605oeqcvl41tcap55gq4g.jpg",
+        "e02ffe19-87fc-49cb-be7a-c158cfd7f865.png",
+        "IMG_1794932000560.jpg",
+        "IMG_1794932008856.png.jpg",
+        "屏幕截图 2026-12-04 221601.png",
+    ]
+    assert len(names) == 23
+    for name in names:
+        assert f"`{name}`" in doc, f"反推文档漏掉了 {name}"
 
 
 def test_preview_image(tmp_path: Path) -> None:

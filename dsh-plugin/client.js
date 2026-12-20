@@ -1082,7 +1082,7 @@ window.__ModuleLoader__.load({
             h('div', {
               key: 'freehint',
               style: { ...C.muted, fontSize: 9.5, lineHeight: 1.55, border: `1px solid ${border}`, background: base, borderRadius: 8, padding: '6px 8px', marginTop: 5 },
-            }, '生图按原图自由画 5 色、不限色号；生成后自动识别 5 个色区，再匹配到所选色号库的 5 个板层。可在「运行记录」→ 作品 →「五色 → 板层」里手动调整。'),
+            }, '默认提示词是「平涂风格 · 自由五色」：硬边色块、强剪影、不限色号。生成后自动识别 5 个色区，再匹配到所选色号库的 5 个板层。可在「运行记录」→ 作品 →「五色 → 板层」里手动调整。'),
           ]),
           h('div', { key: 'seed', style: C.row }, [
             h('div', { key: 'w', style: { flex: 1 } }, [
@@ -1115,7 +1115,7 @@ window.__ModuleLoader__.load({
         ]),
         h('div', { key: 'prompt', style: { ...C.card, alignSelf: 'start', minWidth: 0 } }, [
           h('div', { key: 'h', style: C.row }, [
-            h(SectionTitle, { key: 't', icon: 'sparkles' }, '提示词配置 · 自由五色'),
+            h(SectionTitle, { key: 't', icon: 'sparkles' }, '提示词配置 · 平涂五色'),
             selected ? h('span', {
               key: 'p', style: {
                 display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 9.5, padding: '1px 6px', borderRadius: 5,
@@ -1134,11 +1134,11 @@ window.__ModuleLoader__.load({
             // 提示词通常有几百字，110px 只露出三四行；用户要求放大三倍（2026-12-09）
             key: 'box', style: { ...C.input, minHeight: 330, resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.5 },
             value: displayPrompt, disabled: promptBusy,
-            placeholder: '留空则使用「自由五色」默认提示词（不限定色号）',
+            placeholder: '留空则使用「平涂风格 · 自由五色」默认提示词',
             onChange: (e) => setForm((prev) => ({ ...prev, prompt: e.target.value })),
           }),
           h('div', { key: 'm', style: { ...C.muted, display: 'flex', justifyContent: 'space-between', gap: 8 } }, [
-            h('span', { key: 'l' }, '留空自动使用自由五色默认提示词（与色号库无关）'),
+            h('span', { key: 'l' }, '留空自动使用「平涂风格 · 自由五色」默认提示词（与色号库无关）'),
             h('span', { key: 's', style: { fontFamily: 'monospace' } }, promptState),
           ]),
         ]),

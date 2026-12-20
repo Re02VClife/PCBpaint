@@ -2,7 +2,7 @@
 
 > 给后续接手的 agent / 维护者。只写「改代码前必须知道的事实」和「改完怎么验」，
 > 用户文档看 `README.md`，接口契约看 `docs/CONTRACT.md`。
-> 事实快照：**2026-12-18**（V1.3.2 / 514 个测试 / 色号库 revision 5 / 11 套 / 碎片只提示）。
+> 事实快照：**2026-12-21**（V1.3.2 / 515 个测试 / 色号库 revision 5 / 11 套 / 碎片只提示）。
 
 ---
 
@@ -26,14 +26,14 @@
 
 ```powershell
 .\.venv\Scripts\python.exe -m pcb_art doctor          # 配置 / ComfyUI / EDA 三块状态
-.\.venv\Scripts\python.exe -m pytest                  # 期望 513 passed, 1 skipped（合计 514）
+.\.venv\Scripts\python.exe -m pytest                  # 期望 514 passed, 1 skipped（合计 515）
 .\.venv\Scripts\python.exe -m pcb_paint palettes list # 期望 12 行（见 §8 坑 3）
 ```
 
-当前基线（2026-12-18）：ComfyUI **在线（0.47.5，RTX 3080）**、EDA **4.1.126 daemon 正常**、
+当前基线（2026-12-21）：ComfyUI 状态以 `/pcb/health` 为准、EDA **4.1.126 daemon 正常**、
 `palettes/pcb_colors.json` **revision 5 / 11 套**、工作区干净（最近交付见 §11）。
 
-> 测试统计：`pytest -q` 实际输出 **513 passed, 1 skipped**（合计 514）。
+> 测试统计：`pytest -q` 实际输出 **514 passed, 1 skipped**（合计 515）。
 > 注意 `pyproject.toml` 的 `addopts` 已含 `-q`，命令行再加 `-q` 等于 `-qq`，
 > **会吞掉最后的统计行**；要看汇总用 `.\.venv\Scripts\python.exe -m pytest`（不带 `-q`）
 > 或 `-o addopts=""`。
@@ -139,6 +139,12 @@ projects/                # 运行产物，不进 git
 - 默认提示词是 `pcb_paint/palette.py` 的 `FREE_COLOR_PROMPT`，`PcbPalette.prompt()` 直接返回它，
   **与色号库无关**（2026-12-18 改）：只限定「严格 5 种颜色」，不写任何十六进制色号 / 色相 / 板层，
   保留原图人物特征、姿态、构图。改提示词时不要把固定色号或 `self.hint` 塞回去。
+- 2026-12-21 起，默认提示词已按 `docs/style-prompts/平涂风格.md` 的 23 张参考图归纳为
+  「**现代二次元平涂插画海报**」：硬边平涂大色块 + 清晰线稿 / 无描边块面 + 成束长发与配饰 +
+  星芒 / 几何 / 花瓣 / 网点的平面背景 + 限量配色 + 强剪影；仍保留原图与自由五色约束。
+  **文档里的共性提示词与 `FREE_COLOR_PROMPT` 必须逐字一致**（`tests/test_pcb_paint.py` 会检查）；
+  改默认提示词时同步把 `dsh-plugin/lib/services/job-service.js` 的 `PIPELINE_REVISION` 升一版，
+  否则同参数新提交会命中旧提示词已完成任务的幂等键而不真跑。
 - 生成后 `pcb_paint/regions.py` 用确定性 Lab k-means 找 5 个色区；`auto_assign` 按色号库
   `quantize_map()` 的 Lab 距离一一匹配 5 个角色（5! = 120 全枚举，平票按色区 id）。
   `_work/color_regions.json` 存 `regions / mapping / auto / palette 快照 / source`。
@@ -164,7 +170,7 @@ projects/                # 运行产物，不进 git
 
 | 改了什么 | 必须跑 / 看什么 |
 |---|---|
-| Python 任意模块 | `pytest`（513 passed, 1 skipped）、`pcb_art doctor` |
+| Python 任意模块 | `pytest`（514 passed, 1 skipped）、`pcb_art doctor` |
 | `state.py` / 审批 | `pytest tests/test_state.py`，并手工确认旧审批会失效 |
 | 分层 / 输出 | `pcb_paint one` 一张，检查 5 PNG 尺寸=原图、分层 RGBA、转换图 RGB；`tests/test_color_regions.py` 覆盖识色 + 自动匹配 + remap |
 | UI（client.js） | 打开右侧栏四 tab 截图；深色主题下对比度；1024 视口 tab 不折行 |
@@ -188,7 +194,7 @@ projects/                # 运行产物，不进 git
 
 ```powershell
 .\.venv\Scripts\python.exe -m compileall -q pcb_art pcb_paint   # 语法/导入级检查
-.\.venv\Scripts\python.exe -m pytest                            # 513 passed, 1 skipped
+.\.venv\Scripts\python.exe -m pytest                            # 514 passed, 1 skipped
 ```
 
 动了 `dsh-plugin/` 再补一条 JS 语法检查：`node --check dsh-plugin/client.js`（`index.js` 是 ESM，
@@ -322,10 +328,11 @@ stateDir/presets.json     收藏的固定图库目录
 
 ---
 
-## 11. 最近交付（2026-12-18）
+## 11. 最近交付（2026-12-21）
 
 | commit | 内容 |
 |---|---|
+| （本次） | 平涂风格提示词：逐张反推 `D:\Pictures\平涂风格` 的 23 张参考图并汇总到 `docs/style-prompts/平涂风格.md`；把 `FREE_COLOR_PROMPT` 重写为「现代二次元平涂插画海报」共性（硬边大色块 + 清晰线稿/无描边块面 + 成束长发 + 平面海报背景 + 限量配色 + 强剪影），保留原图约束与自由五色；`JobService.PIPELINE_REVISION` 升到 `flat-anime-v2`；新增文档同步/23 张覆盖率测试，514 passed, 1 skipped。 |
 | （本次） | 自由五色：默认图生图提示词改为「以原图为准、严格 5 色、色号自选（不写任何 hex / 色相 / 板层）」，`PcbPalette.prompt()` 与色号库脱钩；新增 `pcb_paint/regions.py` 用确定性 Lab k-means 识别 5 个色区并按 Lab 距离自动匹配 5 个板层角色；`worker` 改用量色目标为识别色的量化 + 色号库真实色渲染，产物 / 事件新增 `color_regions`；新增 `pcb_paint remap` / `POST /pcb/remap` / `RegionsService`：手动改 `mapping` 即重渲（不重生图），`reuse` 保留手动 mapping；UI「运行记录」加「五色 → 板层」折叠编辑器；测试 508→513 passed。 |
 | （本次 3） | 碎片策略改为「只提示不管制」：`max_fragments` 400→**30000** 并从上限变提示线；`validators` 的 `fragment_count` error→warning；Gate A 该项恒 `PASS`（超线只写"仅提示"）；`pcb_paint` 新增 `fragment_notice` 字段 + 一行提示；exact 的 demote 集去掉 `fragment_count`；新增 `tests/test_gates.py` 锁住该行为。版本 1.3.2 |
 | （本次 2） | 仓库转公开后的脱敏：`C:\Users\<用户名>` → `%USERPROFILE%` / `<你的用户名>`（docs 4 个文件 8 处）、`eda_adapter.DEFAULT_EASYEDA_BIN` 改用 `Path.home()`（行为等价）、`dsh-plugin/lib/config.js` 的 DEFAULTS 改为基于 cwd 推导（不含机器路径）、`dsh-plugin/docs/API.md` 与 README/DETAIL 的示例路径换成占位符；版本 1.3.1、插件 0.1.1 |
@@ -349,6 +356,7 @@ stateDir/presets.json     收藏的固定图库目录
 | 文档 | 内容 |
 |---|---|
 | `docs/CONTRACT.md` | 模块契约与不变量（改行为先读） |
+| `docs/style-prompts/平涂风格.md` | 2026-12-21 参考图反推：23 张图的逐张提示词 + 共性归纳；其中 `FREE_COLOR_PROMPT` 代码块必须与 `pcb_paint/palette.py` 的默认提示词逐字一致 |
 | `docs/UI-OPT-CONTRACT.md` | 2026-12 UI 优化轮次契约：5 条新路由的字段/校验、前端 props 名、7 项需求的归属与取舍 |
 | `docs/HANDOFF.md` | 交接：当前真实状态与踩坑 |
 | `docs/PROGRESS.md` | 版本进度与缺口 |

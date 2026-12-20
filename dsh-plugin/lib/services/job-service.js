@@ -10,8 +10,9 @@ const TERMINAL = new Set(['done', 'failed', 'canceled', 'interrupted'])
 const LOG_LIMIT = 2 * 1024 * 1024
 const KEEP_JOBS = 50
 // 2026-12-18：默认提示词改成自由五色，产物多了 color_regions / 5 张 PNG。
-// 加进幂等键，避免新提交命中旧链路（固定色号提示词）的已完成任务而不真跑。
-const PIPELINE_REVISION = 'free-five-v1'
+// 2026-12-21：默认提示词换成「平涂风格」共性版本。
+// 加进幂等键，避免新提交命中旧提示词 / 旧链路的已完成任务而不真跑。
+const PIPELINE_REVISION = 'flat-anime-v2'
 
 function nowIso() {
   return new Date().toISOString()

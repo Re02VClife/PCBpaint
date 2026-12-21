@@ -20,6 +20,7 @@ DSH 右侧栏插件：编辑 PCB 工艺色号库、批量把插画转成 PCB 艺
 | 生成参数 | 批量 / 单张、目录、起始、数量、成品色号库、seed、复用；默认提示词为「平涂风格 · 自由五色」（不限色号、与色系无关）并可覆盖；工作流白名单节点 + 映射校验 |
 | 作品图库 | 原图 / 生成图 / 成品三类；成品按组显示 5 件套（含基材分层）；灯箱查看 |
 | 运行记录 | 任务列表、每张状态、失败原因、日志尾部、取消；每个作品有「五色 → 板层」映射（自动匹配，可手动调整并立即重渲） |
+| 图像编辑（生成后） | 运行记录成功作品 →「✎ 图像编辑」：生成色区 ↔ PCB 色卡一对多绑定；柳叶笔 / 圆头笔 / 橡皮改色块（可撤销）；波点过渡区（沿边界自动建议 / 矩形框选）可调交接图层、波点大小、点距、角度、渐变率；按两层灰度生成程序化波点并重渲成品（不重新生图） |
 
 顶部常驻当前任务（状态 / 进度 / 取消），底部显示 ComfyUI、Python 与目录。
 
@@ -28,7 +29,7 @@ DSH 右侧栏插件：编辑 PCB 工艺色号库、批量把插画转成 PCB 艺
 ```
 index.js              # 装配：config → 6 个 Service → routes / tools
 client.js             # 右侧栏面板 + 指南入口
-lib/services/         # Palette / Job / Prompt / Workflow / Gallery / Comfy / Regions
+lib/services/         # Palette / Job / Prompt / Workflow / Gallery / Comfy / Regions / Editor
 lib/runtime/          # Python 子进程 + JSONL 事件解析
 lib/security/         # path-guard / request-validator
 lib/routes.js         # /pcb/*

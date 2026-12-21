@@ -28,6 +28,10 @@ window.__ModuleLoader__.load({
       { key: 'silk', label: '丝印', desc: '阻焊层表面字符与矢量图形油墨' },
     ]
 
+    // 可选的「让模型标出过渡区」提示词附加段：只在本次生成时拼到提示词末尾。
+    // 后续仍要在「图像编辑」里用沿边界建议 / 矩形框选把过渡区变成可调波点区。
+    const TRANSITION_PROMPT_APPEND = '\n\n【过渡区标记】如果画面中两种相邻色块之间需要网点渐变，请只用这两种相邻颜色，在交界处画一条约画面短边 4% 宽的交替小圆点带（点由小变大，不引入第六种颜色）；其余地方保持硬边平涂。'
+
     const STATUS = {
       queued: { label: '排队中', tone: 'brand' },
       running: { label: '运行中', tone: 'brand' },
@@ -1152,6 +1156,14 @@ window.__ModuleLoader__.load({
             h('span', { key: 'l' }, '留空自动使用「平涂风格 · 自由五色」默认提示词（与色号库无关）'),
             h('span', { key: 's', style: { fontFamily: 'monospace' } }, promptState),
           ]),
+          h('label', { key: 'mt', style: { display: 'flex', alignItems: 'flex-start', gap: 6, marginTop: 6, fontSize: 10, cursor: 'pointer', lineHeight: 1.5 } }, [
+            h('input', {
+              key: 'i', type: 'checkbox', checked: Boolean(form.markTransitions),
+              style: { marginTop: 2, flex: 'none' },
+              onChange: (e) => setForm((prev) => ({ ...prev, markTransitions: e.target.checked })),
+            }),
+            h('span', { key: 't' }, '让模型标出过渡区（仅本次生成）：在提示词末尾要求模型用相邻两色的小圆点带标出需要的渐变；生成后进入「运行记录 → 图像编辑」用波点过渡模块调整。'),
+          ]),
         ]),
         h('div', { key: 'wf', style: { ...C.card, alignSelf: 'start', minWidth: 0 } }, [
           h('div', { key: 'h', style: C.row }, [
@@ -1396,7 +1408,7 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = useState(false)
       const [busy, setBusy] = useState(false)
       const [draft, setDraft] = useState(null)
-      if (!info || regions.length !== 5) return null
+      if (!info || regions.length !== 5 || info.bindings) return null
       const mapping = draft ?? info.mapping ?? {}
       const disabledRoles = Array.isArray(info.disabled_roles) ? info.disabled_roles : []
       const roleName = (key) => (LAYER_META.find((l) => l.key === key) || {}).label || key
@@ -1460,7 +1472,7 @@ window.__ModuleLoader__.load({
     // ------------------------------------------------------------------
     // 运行记录
     // ------------------------------------------------------------------
-    function RunsPane({ jobs, selected, onSelect, logTail, onCancel, onRefresh, onNew, onDelete, onRemap }) {
+    function RunsPane({ jobs, selected, onSelect, logTail, onCancel, onRefresh, onNew, onDelete, onRemap, onEdit }) {
       const list = jobs ?? []
       const task = selected
       // 删除确认是「行下方展开的内联确认条」，不用 window.confirm：当前只允许一个任务处于待确认态
@@ -1583,9 +1595,525 @@ window.__ModuleLoader__.load({
               }, item.state === 'done' ? '成功' : item.state === 'failed' ? '失败' : item.state === 'running' ? '处理中' : '等待'),
             ]),
             item.state === 'done' ? h(ColorMapEditor, { key: 'map', item, onRemap }) : null,
+            item.state === 'done' && item.outDir ? h('button', {
+              key: 'edit', type: 'button',
+              style: {
+                alignSelf: 'flex-start', marginLeft: 18, ...C.button, padding: '2px 6px', fontSize: 9.5,
+                fontWeight: 700, borderColor: 'var(--dsw-alias-brand-primary)',
+              },
+              title: '打开图像编辑：色卡一对多绑定 / 柳叶笔改色块 / 波点过渡（不重新生图）',
+              'data-pcb-edit-open': item.outDir,
+              onClick: (e) => { e.stopPropagation(); onEdit?.(item.outDir) },
+            }, '✎ 图像编辑') : null,
           ]))),
           h('div', { key: 'log', style: C.logBox }, (logTail ?? []).join('\n') || '（暂无日志）'),
         ]) : null,
+      ])
+    }
+
+    // ------------------------------------------------------------------
+    // 图像编辑模块（生成后）
+    // ------------------------------------------------------------------
+    /**
+     * 弹出式编辑器：色区色卡 ↔ PCB 色卡一对多勾选绑定 / 柳叶笔等手绘改色块 /
+     * 波点过渡区。每次提交都走 /pcb/edit，Python 从基线色区图重放笔画再重渲成品；
+     * 不重新调用模型，generated.png 保持不变。坐标都是归一化生成稿像素坐标。
+     */
+    function ImageEditor({ outDir, onClose, onSaved }) {
+      const [snap, setSnap] = useState(null)
+      const [bindings, setBindings] = useState(null)
+      const [transitions, setTransitions] = useState([])
+      const [strokes, setStrokes] = useState([])
+      const [loading, setLoading] = useState(true)
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState('')
+      const [status, setStatus] = useState('')
+      const [tool, setTool] = useState('leaf')
+      const [paintRegion, setPaintRegion] = useState('c1')
+      const [brush, setBrush] = useState(24)
+      const [mode, setMode] = useState('paint')
+      const [selected, setSelected] = useState(null)
+      const [dirty, setDirty] = useState(false)
+      const busyRef = useRef(false)
+      const canvasRef = useRef(null)
+      const baseImageRef = useRef(null)
+      const dragRef = useRef(null)
+
+      const regionHex = useMemo(() => {
+        const m = {}
+        for (const r of snap?.regions ?? []) m[r.id] = r.hex
+        return m
+      }, [snap?.regions])
+
+      const regionByHex = useMemo(() => {
+        const m = {}
+        for (const r of snap?.regions ?? []) m[String(r.hex).toUpperCase()] = r.id
+        return m
+      }, [snap?.regions])
+
+      const roleLabel = useCallback((key) => {
+        const hit = LAYER_META.find((l) => l.key === key)
+        return hit ? hit.label : key
+      }, [])
+
+      const loadLabelsIntoCanvas = useCallback(async (s) => {
+        const img = await new Promise((resolve, reject) => {
+          const im = new Image()
+          im.onload = () => resolve(im)
+          im.onerror = () => reject(new Error('色块图加载失败'))
+          im.src = fileUrl(s.labels) + `&v=${encodeURIComponent(s.revision)}&t=${Date.now()}`
+        })
+        const c = canvasRef.current
+        if (!c) return
+        c.width = s.width
+        c.height = s.height
+        const ctx = c.getContext('2d', { willReadFrequently: true })
+        ctx.imageSmoothingEnabled = false
+        ctx.clearRect(0, 0, c.width, c.height)
+        ctx.drawImage(img, 0, 0, c.width, c.height)
+        baseImageRef.current = ctx.getImageData(0, 0, c.width, c.height)
+      }, [])
+
+      const acceptSnapshot = useCallback((s) => {
+        setSnap(s)
+        setBindings(s.bindings ?? {})
+        setStrokes(s.strokes ?? [])
+        setTransitions(s.transitions ?? [])
+        setDirty(false)
+        setSelected((prev) => ((s.transitions ?? []).some((t) => t.id === prev) ? prev : ((s.transitions ?? [])[0]?.id ?? null)))
+        if (onSaved) onSaved(s)
+      }, [onSaved])
+
+      useEffect(() => {
+        let alive = true
+        setLoading(true); setError('')
+        api.get(`pcb/edit?outDir=${encodeURIComponent(outDir)}`).then((s) => {
+          if (!alive) return
+          setSnap(s); setBindings(s.bindings); setTransitions(s.transitions ?? []); setStrokes(s.strokes ?? [])
+          setPaintRegion(s.regions?.[0]?.id ?? 'c1')
+          setBrush(Math.max(6, Math.round(Math.min(s.width, s.height) * 0.025)))
+          setSelected(s.transitions?.[0]?.id ?? null)
+          setLoading(false)
+        }).catch((e) => { if (alive) { setError(e.message); setLoading(false) } })
+        return () => { alive = false }
+      }, [outDir])
+
+      useEffect(() => {
+        if (!snap) return undefined
+        let alive = true
+        loadLabelsIntoCanvas(snap).catch((e) => { if (alive) setError(e.message) })
+        return () => { alive = false }
+      }, [snap?.revision, snap?.labels, loadLabelsIntoCanvas])
+
+      const commit = useCallback(async (patch) => {
+        if (busyRef.current) return false
+        busyRef.current = true
+        setBusy(true); setError('')
+        const body = {
+          outDir,
+          bindings: patch.bindings !== undefined ? patch.bindings : bindings,
+          strokes: patch.strokes !== undefined ? patch.strokes : strokes,
+          transitions: patch.transitions !== undefined ? patch.transitions : transitions,
+        }
+        try {
+          const s = await api.put('pcb/edit', body)
+          acceptSnapshot(s)
+          setStatus((s.warnings ?? []).length ? (s.warnings ?? []).join('；') : `已保存并重渲 · 第 ${s.revision} 版`)
+          return true
+        } catch (e) {
+          setError(e.message)
+          return false
+        } finally {
+          busyRef.current = false
+          setBusy(false)
+        }
+      }, [outDir, bindings, strokes, transitions, acceptSnapshot])
+
+      const toggleBinding = async (rid, role) => {
+        if (busyRef.current || !bindings) return
+        const prev = bindings
+        const cur = bindings[rid] ?? []
+        const next = { ...prev, [rid]: cur.includes(role) ? cur.filter((r) => r !== role) : [...cur, role] }
+        if (!Object.values(next).some((list) => list.length)) {
+          setError('至少要保留一个色区 → 板层绑定')
+          return
+        }
+        setBindings(next)
+        const ok = await commit({ transitions, strokes, bindings: next })
+        if (!ok) setBindings(prev)
+      }
+
+      const resetBindings = async () => {
+        if (busyRef.current) return
+        const next = snap.defaultBindings ?? bindings
+        setBindings(next)
+        const ok = await commit({ bindings: next })
+        if (!ok && snap?.bindings) setBindings(snap.bindings)
+      }
+
+      const undoStroke = async () => {
+        if (busyRef.current || strokes.length === 0) return
+        const prev = strokes
+        const next = strokes.slice(0, -1)
+        setStrokes(next)
+        const ok = await commit({ strokes: next })
+        if (!ok) setStrokes(prev)
+      }
+
+      const patchTransition = (id, patch) => {
+        const next = transitions.map((t) => (t.id === id ? { ...t, ...patch } : t))
+        setTransitions(next)
+        setDirty(true)
+      }
+
+      const applyTransitionEdits = async () => {
+        if (busyRef.current) return
+        await commit({ transitions })
+      }
+
+      const toggleTransition = async (id) => {
+        if (busyRef.current) return
+        const next = transitions.map((t) => (t.id === id ? { ...t, enabled: !t.enabled } : t))
+        setTransitions(next)
+        const ok = await commit({ transitions: next })
+        if (!ok) setTransitions(transitions)
+      }
+
+      const removeTransition = async (id) => {
+        if (busyRef.current) return
+        const next = transitions.filter((t) => t.id !== id)
+        setTransitions(next)
+        const ok = await commit({ transitions: next })
+        if (!ok) setTransitions(transitions)
+      }
+
+      const suggestTransitions = async () => {
+        if (busyRef.current) return
+        if (dirty) {
+          const ok = await commit({})
+          if (!ok) return
+        }
+        busyRef.current = true
+        setBusy(true); setError('')
+        try {
+          const s = await api.post('pcb/edit/suggest', { outDir, limit: 4 })
+          acceptSnapshot(s)
+          if (s.suggested?.[0]) setSelected(s.suggested[0])
+          setStatus((s.suggested ?? []).length
+            ? `已按边界添加 ${s.suggested.length} 组过渡区（可在下方调整参数）`
+            : (s.warnings ?? []).join('；') || '没有可添加的边界过渡区')
+        } catch (e) {
+          setError(e.message)
+        } finally {
+          busyRef.current = false
+          setBusy(false)
+        }
+      }
+
+      const pointOf = (e) => {
+        const c = canvasRef.current
+        const r = c.getBoundingClientRect()
+        return [
+          Math.max(0, Math.min(c.width - 1, Math.round((e.clientX - r.left) * c.width / Math.max(1, r.width)))),
+          Math.max(0, Math.min(c.height - 1, Math.round((e.clientY - r.top) * c.height / Math.max(1, r.height)))),
+        ]
+      }
+
+      const restoreBaseImage = () => {
+        const c = canvasRef.current
+        if (c && baseImageRef.current) c.getContext('2d').putImageData(baseImageRef.current, 0, 0)
+      }
+
+      const drawStrokePreview = (ctx, st) => {
+        if (st.tool === 'erase') return
+        const color = regionHex[st.region] ?? '#FF00FF'
+        ctx.save()
+        ctx.fillStyle = color
+        ctx.strokeStyle = color
+        if (st.tool === 'leaf') {
+          const p0 = st.points[0]
+          const p1 = st.points[st.points.length - 1]
+          const dx = p1[0] - p0[0]
+          const dy = p1[1] - p0[1]
+          const length = Math.hypot(dx, dy)
+          const radius = st.size / 2
+          if (length < 0.5) {
+            ctx.beginPath(); ctx.arc(p0[0], p0[1], radius, 0, Math.PI * 2); ctx.fill()
+          } else {
+            const nx = -dy / length
+            const ny = dx / length
+            const pts = []
+            const N = 25
+            for (let i = 0; i < N; i++) {
+              const t = i / (N - 1)
+              const half = radius * Math.pow(Math.sin(Math.PI * t), 0.7)
+              pts.push([p0[0] + dx * t + nx * half, p0[1] + dy * t + ny * half])
+            }
+            for (let i = N - 1; i >= 0; i--) {
+              const t = i / (N - 1)
+              const half = radius * Math.pow(Math.sin(Math.PI * t), 0.7)
+              pts.push([p0[0] + dx * t - nx * half, p0[1] + dy * t - ny * half])
+            }
+            ctx.beginPath()
+            pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])))
+            ctx.closePath(); ctx.fill()
+          }
+        } else {
+          ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = st.size
+          if (st.points.length === 1) {
+            ctx.beginPath(); ctx.arc(st.points[0][0], st.points[0][1], st.size / 2, 0, Math.PI * 2); ctx.fill()
+          } else {
+            ctx.beginPath()
+            st.points.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])))
+            ctx.stroke()
+          }
+        }
+        ctx.restore()
+      }
+
+      const redrawStrokePreview = (stroke) => {
+        restoreBaseImage()
+        if (!canvasRef.current) return
+        drawStrokePreview(canvasRef.current.getContext('2d'), stroke)
+      }
+
+      const onPointerDown = (e) => {
+        if (e.button !== 0 || busyRef.current || !snap) return
+        e.preventDefault()
+        try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* 忽略 */ }
+        const pt = pointOf(e)
+        if (mode === 'rect') {
+          dragRef.current = { kind: 'rect', start: pt, end: pt }
+          return
+        }
+        const stroke = {
+          id: `s${Date.now()}`,
+          tool,
+          points: tool === 'leaf' ? [pt, pt] : [pt],
+          size: Math.max(1, Math.round(brush)),
+        }
+        if (tool !== 'erase') stroke.region = paintRegion
+        dragRef.current = { kind: 'paint', stroke }
+        redrawStrokePreview(stroke)
+      }
+
+      const onPointerMove = (e) => {
+        const d = dragRef.current
+        if (!d) return
+        const pt = pointOf(e)
+        if (d.kind === 'rect') {
+          d.end = pt
+          restoreBaseImage()
+          const ctx = canvasRef.current?.getContext('2d')
+          if (!ctx) return
+          const x = Math.min(d.start[0], pt[0]), y = Math.min(d.start[1], pt[1])
+          const w = Math.abs(pt[0] - d.start[0]), h = Math.abs(pt[1] - d.start[1])
+          ctx.save()
+          ctx.strokeStyle = '#FDE047'; ctx.lineWidth = Math.max(1, canvasRef.current.width / 300)
+          ctx.setLineDash([6, 4]); ctx.strokeRect(x, y, w, h); ctx.restore()
+          return
+        }
+        const st = d.stroke
+        if (st.tool === 'leaf') {
+          st.points[1] = pt
+        } else {
+          const last = st.points[st.points.length - 1]
+          if (!last || Math.hypot(pt[0] - last[0], pt[1] - last[1]) >= 1.5) st.points.push(pt)
+        }
+        redrawStrokePreview(st)
+      }
+
+      const onPointerUp = async (e) => {
+        const d = dragRef.current
+        if (!d) return
+        dragRef.current = null
+        try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* 忽略 */ }
+        if (d.kind === 'rect') {
+          const x0 = Math.min(d.start[0], d.end[0]), x1 = Math.max(d.start[0], d.end[0])
+          const y0 = Math.min(d.start[1], d.end[1]), y1 = Math.max(d.start[1], d.end[1])
+          if (x1 - x0 < 4 || y1 - y0 < 4) { restoreBaseImage(); return }
+          const t = {
+            id: `t${Date.now()}`, name: `手动过渡 ${transitions.length + 1}`, enabled: true, source: 'manual',
+            polygons: [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]],
+            dotSize: 1, pitch: Math.max(4, Math.round(Math.min(snap.width, snap.height) / 96)), angle: 45, gradient: 1,
+          }
+          const next = [...transitions, t]
+          setTransitions(next); setSelected(t.id); setDirty(false); setMode('paint')
+          const ok = await commit({ transitions: next })
+          if (!ok) setTransitions(transitions)
+          return
+        }
+        const st = d.stroke
+        if (st.tool === 'leaf' && st.points[0][0] === st.points[1][0] && st.points[0][1] === st.points[1][1]) {
+          // 点一下 = 圆形小笔触；后端逻辑与椭圆一致
+        }
+        const prev = strokes
+        const next = [...strokes, st]
+        setStrokes(next)
+        const ok = await commit({ strokes: next })
+        if (!ok) { setStrokes(prev); restoreBaseImage() }
+      }
+
+      if (loading || !snap) {
+        return h('div', {
+          style: { position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(0,0,0,.72)', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+        }, h('div', { style: { ...C.card, padding: 18, minWidth: 280, textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 10 } }, [
+          h('div', { key: 't', style: { fontSize: 12 } }, error ? `无法打开图像编辑：${error}` : '正在加载图像编辑状态…'),
+          h('button', { key: 'c', type: 'button', style: C.button, onClick: onClose }, '关闭'),
+        ]))
+      }
+
+      const compactBtn = { ...C.button, padding: '2px 6px', fontSize: 9.5 }
+      const toolBtn = (key, label) => h('button', {
+        key, type: 'button', disabled: busy,
+        'data-pcb-editor-tool': key,
+        style: { ...compactBtn, fontWeight: tool === key && mode === 'paint' ? 700 : 400, borderColor: tool === key && mode === 'paint' ? 'var(--dsw-alias-brand-primary)' : undefined },
+        onClick: () => { setTool(key); setMode('paint') },
+      }, label)
+      const selectedTr = transitions.find((t) => t.id === selected) ?? null
+      const paletteColors = snap.palette?.colors ?? {}
+      const paletteDisabled = snap.palette?.enabled ?? {}
+
+      const sliderRow = (tr, field, label, min, max, step, fmt) => h('label', {
+        key: field, style: { display: 'grid', gridTemplateColumns: '74px 1fr 46px', alignItems: 'center', gap: 6, fontSize: 10 },
+      }, [
+        h('span', { key: 'l', style: { color: muted } }, label),
+        h('input', {
+          key: 'i', type: 'range', min, max, step, value: tr[field], disabled: busy,
+          'data-pcb-editor-param': `${tr.id}:${field}`,
+          onChange: (e) => patchTransition(tr.id, { [field]: Number(e.target.value) }),
+        }),
+        h('span', { key: 'v', style: { ...C.mono, textAlign: 'right' } }, fmt ? fmt(Number(tr[field])) : String(tr[field])),
+      ])
+
+      return h('div', {
+        style: { position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(0,0,0,.76)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 },
+        'data-pcb-editor': 'dialog',
+      }, [
+        h('div', {
+          key: 'win',
+          style: { width: 'min(1240px, 98vw)', height: '94vh', background: base, color: text, border: `1px solid ${border}`, borderRadius: 12, overflow: 'hidden', display: 'flex', flexDirection: 'column' },
+        }, [
+          h('div', { key: 'top', style: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: `1px solid ${border}`, flexShrink: 0 } }, [
+            h('span', { key: 't', style: { fontSize: 13, fontWeight: 700 } }, '图像编辑'),
+            h('span', { key: 's', style: { ...C.mono, color: muted, fontSize: 9.5 } }, `revision ${snap.revision} · ${snap.width}×${snap.height}`),
+            h('span', { key: 'st', style: { flex: 1, fontSize: 10, color: busy ? TONE.warn : (status.startsWith('已') ? TONE.success : muted), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, busy ? '正在重渲…' : (status || '修改会写入 _work/editor，不改生成稿')),
+            h('button', { key: 'apply', type: 'button', style: { ...compactBtn, fontWeight: 700, borderColor: dirty ? 'var(--dsw-alias-brand-primary)' : undefined }, disabled: busy || !dirty, onClick: applyTransitionEdits }, dirty ? '应用并重渲' : '已保存'),
+            h('button', { key: 'close', type: 'button', style: compactBtn, disabled: busy, onClick: onClose }, '关闭'),
+          ]),
+          h('div', { key: 'body', style: { flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 370px', gap: 10, padding: 10 } }, [
+            h('div', { key: 'left', style: { minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 8 } }, [
+              h('div', { key: 'hint', style: { ...C.muted, fontSize: 10, lineHeight: 1.5 } },
+                mode === 'rect'
+                  ? '过渡区框选：在下面的色块图上拖一个矩形（松开即添加），再到右侧调整交接图层与波点参数。'
+                  : '在下面的色块图上按住拖动即可改色块。柳叶笔：从起点拖到终点；圆头笔：自由画；橡皮：恢复基线。松开自动保存并重渲。'),
+              h('div', {
+                key: 'stage',
+                style: { flex: 1, minHeight: 0, overflow: 'auto', background: 'rgba(0,0,0,.25)', borderRadius: 8, border: `1px solid ${border}`, padding: 8, display: 'flex', alignItems: 'flex-start', justifyContent: 'center' },
+              }, h('canvas', {
+                key: 'canvas', ref: canvasRef, width: snap.width, height: snap.height,
+                'data-pcb-editor-canvas': 'true',
+                onPointerDown, onPointerMove, onPointerUp, onPointerCancel: () => { dragRef.current = null; restoreBaseImage() },
+                style: { display: 'block', maxWidth: '100%', maxHeight: '72vh', width: 'auto', height: 'auto', cursor: 'crosshair', touchAction: 'none', outline: busy ? `2px dashed ${TONE.warn}` : 'none' },
+              })),
+              h('div', { key: 'tools', style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 10 } }, [
+                h('span', { key: 'lt', style: { color: muted } }, '工具'),
+                toolBtn('leaf', '柳叶笔'), toolBtn('round', '圆头笔'), toolBtn('erase', '橡皮'),
+                h('button', { key: 'mode', type: 'button', style: { ...compactBtn, fontWeight: mode === 'rect' ? 700 : 400 }, disabled: busy, onClick: () => setMode(mode === 'rect' ? 'paint' : 'rect') }, mode === 'rect' ? '退出框选' : '▭ 矩形过渡区'),
+                h('span', { key: 'bl', style: { color: muted } }, '笔宽'),
+                h('input', { key: 'br', type: 'range', min: 2, max: Math.max(20, Math.round(Math.min(snap.width, snap.height) * 0.25)), value: brush, onChange: (e) => setBrush(Number(e.target.value)), style: { width: 90 } }),
+                h('span', { key: 'bv', style: { ...C.mono } }, `${brush}px`),
+                h('button', { key: 'undo', type: 'button', style: compactBtn, disabled: busy || strokes.length === 0, onClick: undoStroke }, '↶ 撤销上一笔'),
+              ]),
+              h('div', { key: 'mini', style: { display: 'flex', gap: 10, alignItems: 'flex-start' } }, [
+                h('div', { key: 'gen', style: { textAlign: 'center' } }, [
+                  h('img', { key: 'i', src: fileUrl(snap.fitted) + `&v=${snap.revision}`, alt: '模型生成稿', style: { maxWidth: 160, maxHeight: 84, borderRadius: 5, border: `1px solid ${border}` } }),
+                  h('div', { key: 'l', style: { ...C.muted, fontSize: 9 } }, '模型生成稿（不变）'),
+                ]),
+                h('div', { key: 'prev', style: { textAlign: 'center' } }, [
+                  h('img', { key: 'i', src: fileUrl(snap.preview) + `&v=${snap.revision}&t=${Date.now()}`, alt: '当前成品', style: { maxWidth: 160, maxHeight: 84, borderRadius: 5, border: `1px solid ${border}` } }),
+                  h('div', { key: 'l', style: { ...C.muted, fontSize: 9 } }, '当前成品预览'),
+                ]),
+                error ? h('div', { key: 'err', style: { color: TONE.error, fontSize: 10, flex: 1, whiteSpace: 'pre-wrap' } }, error) : null,
+              ]),
+            ]),
+            h('div', { key: 'side', style: { minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingRight: 2 } }, [
+              h('div', { key: 'bind', style: { ...C.card, padding: 8 } }, [
+                h('div', { key: 'h', style: { fontSize: 12, fontWeight: 700, marginBottom: 4 } }, '1 · 生成色卡 → PCB 色卡'),
+                h('div', { key: 'd', style: { ...C.muted, fontSize: 9.5, lineHeight: 1.5, marginBottom: 4 } }, '一个生成色区可以同时绑定多个 PCB 颜色/板层（一对多）；多个色区也可绑同一层。点下方色块可把它设为当前画笔色区。'),
+                ... (snap.regions ?? []).map((r) => h('div', { key: r.id, style: { border: `1px solid ${border}`, borderRadius: 7, padding: 5, marginBottom: 4, background: paintRegion === r.id ? 'color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent)' : surface } }, [
+                  h('button', {
+                    key: 'hd', type: 'button',
+                    style: { display: 'flex', alignItems: 'center', gap: 5, background: 'transparent', border: 'none', padding: 0, width: '100%', cursor: 'pointer', color: text, textAlign: 'left' },
+                    onClick: () => setPaintRegion(r.id),
+                  }, [
+                    h('span', { key: 'sw', style: { width: 16, height: 16, borderRadius: 4, background: r.hex, border: `1px solid ${border}`, flex: 'none' } }),
+                    h('span', { key: 'id', style: { ...C.mono, fontWeight: 700 } }, r.id),
+                    h('span', { key: 'hex', style: { ...C.mono, fontSize: 9.5 } }, r.hex),
+                    h('span', { key: 'sh', style: { ...C.mono, fontSize: 9, color: muted, marginLeft: 'auto' } }, `${(Number(r.share) * 100).toFixed(1)}%`),
+                    paintRegion === r.id ? h('span', { key: 'cur', style: { fontSize: 9, color: muted } }, '当前') : null,
+                  ]),
+                  h('div', { key: 'roles', style: { display: 'flex', gap: 3, flexWrap: 'wrap', marginTop: 4 } },
+                    LAYER_META.map((layer) => {
+                      const on = (bindings?.[r.id] ?? []).includes(layer.key)
+                      return h('button', {
+                        key: layer.key, type: 'button', disabled: busy,
+                        'data-pcb-editor-binding': `${r.id}:${layer.key}`,
+                        title: `${layer.label} `,
+                        style: {
+                          display: 'inline-flex', alignItems: 'center', gap: 3, border: `1px solid ${on ? 'var(--dsw-alias-brand-primary)' : border}`,
+                          borderRadius: 5, padding: '1px 4px', fontSize: 9, cursor: busy ? 'default' : 'pointer',
+                          background: on ? 'color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent)' : 'transparent',
+                          color: text, opacity: busy ? 0.6 : 1, fontWeight: on ? 700 : 400,
+                        },
+                        onClick: () => { void toggleBinding(r.id, layer.key) },
+                      }, [
+                        h('span', { key: 'c', style: { width: 9, height: 9, borderRadius: 2, background: paletteColors[layer.key] ?? '#888', border: `1px solid ${border}`, flex: 'none' } }),
+                        layer.label,
+                        paletteDisabled[layer.key] === false ? '（停用）' : '',
+                      ])
+                    })) ,
+                ])),
+                h('button', { key: 'resetb', type: 'button', style: compactBtn, disabled: busy, onClick: resetBindings }, '恢复自动匹配的一对一绑定'),
+              ]),
+              h('div', { key: 'tr', style: { ...C.card, padding: 8 } }, [
+                h('div', { key: 'h', style: { fontSize: 12, fontWeight: 700, marginBottom: 4 } }, '2 · 波点过渡'),
+                h('div', { key: 'd', style: { ...C.muted, fontSize: 9.5, lineHeight: 1.5, marginBottom: 5 } },
+                  '每个过渡区可单独设置交接的两个图层、波点大小、点距、排列角度、渐变率。点由两个交接层的灰度决定：深色为墨点、浅色为底，点沿 A→B 逐渐变大或变小。'),
+                h('div', { key: 'acts', style: { display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 5 } }, [
+                  h('button', { key: 'sug', type: 'button', style: compactBtn, disabled: busy, onClick: suggestTransitions }, '沿色区边界自动建议过渡区'),
+                  mode === 'rect' ? h('span', { key: 'rh', style: { ...C.muted, fontSize: 9 } }, '正在框选…') : null,
+                ]),
+                transitions.length === 0 ? h('div', { key: 'none', style: { ...C.muted, fontSize: 9.5 } }, '暂无过渡区：点「沿边界自动建议」或用「▭ 矩形过渡区」在画面上框一个区域。') : null,
+                ...transitions.map((tr) => h('div', { key: tr.id, style: { border: `1px solid ${selected === tr.id ? 'var(--dsw-alias-brand-primary)' : border}`, borderRadius: 6, padding: 4, marginBottom: 4, opacity: tr.enabled ? 1 : 0.6 } }, [
+                  h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 4 } }, [
+                    h('input', { key: 'en', type: 'checkbox', checked: tr.enabled !== false, disabled: busy, onChange: () => { void toggleTransition(tr.id) } }),
+                    h('button', { key: 'nm', type: 'button', style: { ...compactBtn, flex: 1, textAlign: 'left', border: 'none', background: 'transparent' }, onClick: () => setSelected(tr.id) },
+                      `${tr.name}  ${roleLabel(tr.fromRole)}→${roleLabel(tr.toRole)}`),
+                    h('button', { key: 'del', type: 'button', style: { ...compactBtn, color: TONE.error }, disabled: busy, onClick: () => { void removeTransition(tr.id) } }, '删'),
+                  ]),
+                  selected === tr.id ? h('div', { key: 'edit', style: { display: 'flex', flexDirection: 'column', gap: 3, marginTop: 4 } }, [
+                    h('div', { key: 'roles', style: { display: 'flex', gap: 4, alignItems: 'center', fontSize: 10 } }, [
+                      h('span', { key: 'a', style: { color: muted } }, 'A→B'),
+                      h('select', { key: 'from', value: tr.fromRole, disabled: busy, style: { ...C.select, flex: 1, minWidth: 0, padding: '2px 4px', fontSize: 10 },
+                        onChange: (e) => { if (e.target.value !== tr.toRole) patchTransition(tr.id, { fromRole: e.target.value }) } },
+                        LAYER_META.map((l) => h('option', { key: l.key, value: l.key }, `${l.label}${paletteDisabled[l.key] === false ? '（停用）' : ''}`))),
+                      h('span', { key: 'arrow', style: { color: muted } }, '→'),
+                      h('select', { key: 'to', value: tr.toRole, disabled: busy, style: { ...C.select, flex: 1, minWidth: 0, padding: '2px 4px', fontSize: 10 },
+                        onChange: (e) => { if (e.target.value !== tr.fromRole) patchTransition(tr.id, { toRole: e.target.value }) } },
+                        LAYER_META.map((l) => h('option', { key: l.key, value: l.key }, `${l.label}${paletteDisabled[l.key] === false ? '（停用）' : ''}`))),
+                    ]),
+                    sliderRow(tr, 'dotSize', '波点大小', 0.4, 2.2, 0.05, (v) => `${v.toFixed(2)}×`),
+                    sliderRow(tr, 'pitch', '点间距', 2, 120, 1, (v) => `${v}px`),
+                    sliderRow(tr, 'angle', '排列角度', 0, 180, 1, (v) => `${v}°`),
+                    sliderRow(tr, 'gradient', '渐变率', 0.2, 4, 0.1, (v) => `${v.toFixed(1)}×`),
+                  ]) : null,
+                ])),
+              ]),
+              snap.warnings?.length ? h('div', { key: 'warn', style: { ...C.warnBox, fontSize: 9.5 } }, snap.warnings.join('；')) : null,
+            ]),
+          ]),
+        ]),
       ])
     }
 
@@ -1623,6 +2151,7 @@ window.__ModuleLoader__.load({
       const [promptLibOpen, setPromptLibOpen] = useState(false)
       const [presets, setPresets] = useState(null)
       const [lightbox, setLightbox] = useState(null)
+      const [editorFor, setEditorFor] = useState(null)
       // 图片取得方式：拖拽高亮 + 隐藏的 file input + 「从图库选」弹层
       const [dragActive, setDragActive] = useState(false)
       const [imagePicker, setImagePicker] = useState({ open: false, loading: false, items: [] })
@@ -1631,7 +2160,7 @@ window.__ModuleLoader__.load({
       const lastPanelPointerDown = useRef(0)
       const [form, setForm] = useState({
         mode: 'batch', input: '', image: '', start: 1, count: 3, palette: 'blue',
-        reuse: false, seed: 20261206, maxPixels: null, prompt: '',
+        reuse: false, seed: 20261206, maxPixels: null, prompt: '', markTransitions: false,
       })
       const formRef = useRef(form)
       const promptLoaded = useRef(false)
@@ -2104,6 +2633,11 @@ window.__ModuleLoader__.load({
         try {
           const payload = { ...form, ...(overrides ?? {}) }
           if (!payload.prompt || String(payload.prompt).trim() === '') delete payload.prompt
+          if (payload.markTransitions) {
+            const basePrompt = String(payload.prompt || prompt || '').trim()
+            payload.prompt = `${basePrompt}${TRANSITION_PROMPT_APPEND}`.trim()
+          }
+          delete payload.markTransitions
           const value = await api.post('pcb/run', payload)
           showAlert('success', `任务已启动 #${value.jobId}`, value.reused ? '命中已有任务（幂等）' : '', 3500)
           setSelectedJob({ id: value.jobId, status: value.status, outDir: value.outDir, stats: value.stats, items: value.items })
@@ -2115,7 +2649,7 @@ window.__ModuleLoader__.load({
         } finally {
           setRunBusy(false)
         }
-      }, [form, refreshJobs, showAlert])
+      }, [form, prompt, refreshJobs, showAlert])
 
       // 删除任务记录：默认只删记录，purge = true 连 outputDir/<任务 ID> 一起删
       const deleteJob = useCallback(async (jobId, purge) => {
@@ -2288,6 +2822,7 @@ window.__ModuleLoader__.load({
           onNew: () => setPane('params'),
           onDelete: deleteJob,
           onRemap: remapItem,
+          onEdit: setEditorFor,
         }) : null,
         h('div', { key: 'foot', style: C.footer }, [
           h('span', { key: 'comfy', style: { display: 'inline-flex', alignItems: 'center', gap: 4 } }, [
@@ -2320,6 +2855,9 @@ window.__ModuleLoader__.load({
             showAlert('success', '已选图片', path, 2500)
           },
         }),
+        editorFor ? h(ImageEditor, {
+          key: 'editor', outDir: editorFor, onClose: () => setEditorFor(null), onSaved: refreshJobs,
+        }) : null,
         lightbox ? h('div', {
           key: 'lb', style: C.lightbox,
           onClick: () => setLightbox(null),

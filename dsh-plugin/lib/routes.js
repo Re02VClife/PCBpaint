@@ -252,6 +252,46 @@ async function dispatch(req, res, services, url, origin) {
     return
   }
 
+  if (path === '/pcb/edit') {
+    if (method === 'GET') {
+      const result = await services.editor.get({ outDir: url.searchParams.get('outDir') ?? '' })
+      // 打开编辑器即视为切换到编辑模式：把 bindings 回写到任务条目，旧的 1:1 映射编辑器会自动收起
+      await services.jobs.updateItemByOutDir(result.out_dir, { color_regions: result.color_regions })
+      ok(res, result)
+      return
+    }
+    if (method === 'PUT') {
+      assertWrite()
+      const body = await readJsonBody(req, services.config.requestBodyLimitBytes)
+      const result = await services.editor.apply({
+        outDir: body.outDir, bindings: body.bindings, strokes: body.strokes, transitions: body.transitions,
+      })
+      const updatedJobs = await services.jobs.updateItemByOutDir(result.out_dir, {
+        color_regions: result.color_regions,
+        coverage: result.coverage,
+        fragments: result.fragments,
+      })
+      ok(res, { ...result, updatedJobs })
+      return
+    }
+    requireMethod(req, res, ['GET', 'PUT'])
+    return
+  }
+
+  if (path === '/pcb/edit/suggest') {
+    if (!requireMethod(req, res, ['POST'])) return
+    assertWrite()
+    const body = await readJsonBody(req, services.config.requestBodyLimitBytes)
+    const result = await services.editor.suggest({ outDir: body.outDir, band: body.band, limit: body.limit })
+    const updatedJobs = await services.jobs.updateItemByOutDir(result.out_dir, {
+      color_regions: result.color_regions,
+      coverage: result.coverage,
+      fragments: result.fragments,
+    })
+    ok(res, { ...result, updatedJobs })
+    return
+  }
+
   if (path === '/pcb/jobs') {
     if (!requireMethod(req, res, ['GET'])) return
     ok(res, { jobs: services.jobs.list().map(jobView) })

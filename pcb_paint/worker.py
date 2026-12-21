@@ -11,6 +11,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import shutil
 import time
 import traceback
 from dataclasses import dataclass, field
@@ -417,6 +418,10 @@ def run_one(
             auto = True
         meta = build_color_meta(regions, mapping, palette, auto=auto, source=str(source))
         meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        # 重新分层后旧的手工笔画 / 过渡区绑定已不再对应新的蒙版，清掉旧编辑状态。
+        stale_editor = work / "editor"
+        if stale_editor.exists():
+            shutil.rmtree(stale_editor)
 
         layer_dir = work / "layers"
         t0 = time.time()
@@ -539,6 +544,8 @@ def remap_one(
     if not meta_path.exists():
         raise FileNotFoundError(f"这个输出目录没有五色识色记录：{meta_path}")
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    if (work / "editor" / "state.json").exists():
+        raise ValueError("这个作品已进入图像编辑模块（有色区手绘 / 一对多绑定），请继续用 /pcb/edit 保存重渲")
     regions = [dict(r) for r in (meta.get("regions") or [])]
     ids = [str(r["id"]) for r in regions]
     if len(ids) != 5:

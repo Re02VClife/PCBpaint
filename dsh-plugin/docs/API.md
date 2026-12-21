@@ -28,6 +28,9 @@
 | POST | `/pcb/import` | 上传图片二进制，落盘到 `stateDir/imports/`，返回绝对路径 |
 | POST | `/pcb/run` | 创建任务，返回 `{jobId, status, outDir}` |
 | POST | `/pcb/remap` | `{outDir, mapping}`：按新的五色 → 板层映射重渲成品（不重新生图） |
+| GET | `/pcb/edit?outDir=...` | 图像编辑快照（首次调用会建立 `_work/editor/` 基线，不改成品） |
+| PUT | `/pcb/edit` | `{outDir, bindings, strokes, transitions}`：保存手绘/绑定/波点过渡并重渲成品 |
+| POST | `/pcb/edit/suggest` | `{outDir, band?, limit?}`：按相邻色区边界自动添加过渡区并重渲 |
 | GET | `/pcb/jobs` | 最近任务 |
 | GET | `/pcb/jobs/:id` | 单任务 + 日志尾部 |
 | DELETE | `/pcb/jobs/:id?purge=1` | 删除任务记录，`purge` 为真时连产物目录 |
@@ -97,6 +100,76 @@ worker 用确定性的 Lab k-means 找出 5 个主色区并自动匹配到 5 个
   成功后重新分层/渲染 5 张成品 PNG，并同步更新 `_work/color_regions.json`、`results.json`
   与 JobService 里引用该目录的任务条目（`auto` 变为 `false`）；**不会重新调用 ComfyUI**。
 - 输出目录必须已有 `_work/color_regions.json`（新版本任务）；旧任务没有该字段，前端不显示编辑入口。
+
+## 图像编辑模块（`/pcb/edit`）
+
+生成完成后，从运行记录的作品点「✎ 图像编辑」进入。它只重渲 PNG，不会重新调用 ComfyUI，也
+不改 `_work/generated.png`。编辑状态存在 `<outDir>/_work/editor/`：
+`state.json` + `base_labels.png`（基线色区图）+ `labels.png`（当前色区图）。
+
+### `GET /pcb/edit?outDir=…`
+
+返回快照（字段名前端原样使用）：`out_dir / revision / updated_at / width / height / fitted / labels /
+base_labels / preview / regions[{id,hex,share,baseShare}] / bindings / defaultBindings / strokes /
+transitions / palette / coverage / fragments / color_regions / warnings`。
+首次调用会从当前分层蒙版 + `mapping` 还原基线色区图（旧任务也可用）；只建立 `_work/editor/`，不改成品和生成稿。
+
+`bindings` 是 `{色区id: [role,...]}`：支持一个色区绑多个 PCB 色（一对多），也支持多个色区绑同一层；
+至少保留一个绑定。`defaultBindings` 是初始一对一的恢复值。
+
+### `PUT /pcb/edit`
+
+```json
+{
+  "outDir": "D:\\out\\job_x\\01_art",
+  "bindings": { "c1": ["silk", "copper_mask"], "c2": ["mask"], "c3": ["substrate"], "c4": ["copper"], "c5": ["silk"] },
+  "strokes": [
+    { "id": "s1", "tool": "leaf", "region": "c1", "size": 24, "points": [[120, 40], [160, 80]] },
+    { "tool": "round", "region": "c4", "size": 12, "points": [[100, 10], [160, 30]] },
+    { "tool": "erase", "size": 20, "points": [[100, 10]] }
+  ],
+  "transitions": [
+    { "id": "t1", "name": "过渡 1", "enabled": true,
+      "fromRole": "copper_mask", "toRole": "mask",
+      "polygons": [[[10, 200], [300, 200], [300, 240], [10, 240]]],
+      "dotSize": 1.0, "pitch": 12, "angle": 45, "gradient": 1.0 }
+  ]
+}
+```
+
+- `strokes`：`tool` ∈ `leaf | round | erase`；`points` 是生成稿像素坐标（整数/有限数字，服务端 clamp 到画布）；
+  `size` 是笔宽 px。柳叶笔只用首尾两个点，画两端尖中间胖的梭形；圆头笔用 polyline + 圆帽；erase 把
+  该笔形状内的像素恢复为基线色区。每次 PUT 都从 `base_labels.png` 重放全部 strokes，所以撤销 = 去掉最后一笔。
+- `transitions`：`fromRole` / `toRole` 必须是两个不同的板层角色；手动框选没填时服务端会用框内面积最大的
+  两个生成色区各自可见角色补上。`polygons` 是多边形数组（像素坐标；可多个多边形）。`dotSize` 0.25–2.5、
+  `pitch` 2–512px、`angle` 度数、`gradient` 0.1–8。`enabled:false` 可保留参数但暂不生效。
+- 重渲后：`labels.png`、`_work/layers/*.png`、5 张成品 PNG 更新；`_work/layers/layer_manifest.json` 与
+  `*.svg` 被删除（手工编辑后旧制造矢量已失效；该模块只输出 PNG 预览）；`color_regions.json` / `results.json`
+  和任务 item 写入 `color_regions.bindings`、`editor:true`；旧 UI 一对多映射编辑器看到 `bindings` 自动收起。
+- 旧 `/pcb/remap` 在 `_work/editor/state.json` 存在时会返回错误，避免用旧 1:1 映射覆盖编辑状态。
+
+### `POST /pcb/edit/suggest`
+
+body `{outDir, band?, limit?}`。对当前色区图里相邻的色区对，按 `dilate(A,band) & dilate(B,band)` 生成
+过渡带多边形（`band` 默认≈短边 1.2%，`limit` 默认 6），追加为 `source:"auto-boundary"` 的过渡区后重渲。
+返回值同 GET 快照，并带 `suggested: [新过渡区 id...]`；没有新边界时通过 `warnings` 返回说明。
+
+### 波点过渡算法（`pcb_paint/editor.py::_apply_transitions`）
+
+1. 两个交接角色蒙版分别算 `cv2.distanceTransform`，`s = dA - dB`；在过渡区 mask 内取 1%/99% 分位归一化
+   得 `t∈[0,1]`（A 侧 0 → B 侧 1）；`tc = clip((t-0.5)*gradient + 0.5)`（渐变率）。
+2. 取两个交接层色号的 sRGB 相对亮度 `ga,gb`；目标灰度 `g_mix=ga*(1-tc)+gb*tc`；**更深的一层做墨点**、
+   更浅的一层做底，深色覆盖率 `cov=(亮-g_mix)/(亮-深)`（灰度差为 0 时按 from→to 方向用 `1-tc`）。
+   `cov^(1/dotSize)` 调整点大小。
+3. 旋转后点阵坐标 `u=(x cosθ + y sinθ)/pitch`（v 正交），阈值场 `field=(cos2πu+cos2πv+2)/4`；
+   `field < cov` 的像素为墨点。过渡区 mask 内先清空所有角色，再把墨点写入深色角色、其余写入浅色角色。
+4. 两个交接角色有一个在色卡里被停用、或框内没有同时覆盖两个角色 → 跳过该过渡区并写入 `warnings`。
+
+### 错误与限制
+
+- 请求由 `EditorService` 写临时 `--request-file` 后调 `python -m pcb_paint edit-apply`；错误消息走
+  `HttpError(400, 'edit_failed', ...)`。body 仍受全局 `requestBodyLimitBytes`（默认 1MB）限制。
+- 手工编辑不会写 EDA/矢量制造文件，只是 PNG 成品预览；重新生成制造终稿需从干净生成稿走原有 pipeline。
 
 ## `PUT /pcb/prompts` 参数
 

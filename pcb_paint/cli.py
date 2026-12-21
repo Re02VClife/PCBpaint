@@ -23,6 +23,7 @@ from .palette import (
     preview_image,
 )
 from .worker import DPI, EventSink, parse_plan, remap_one, run_batch, run_one
+from .editor import apply_editor, editor_snapshot, suggest_transitions
 from .art import run_art
 
 app = typer.Typer(
@@ -280,6 +281,49 @@ def cmd_remap(
     try:
         mapping = json.loads(mapping_json)
         result = remap_one(out_dir, mapping, cfg=load_config(config))
+    except Exception as exc:  # noqa: BLE001
+        typer.echo(f"{type(exc).__name__}: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(json.dumps(result, ensure_ascii=False))
+
+
+@app.command("edit-state")
+def cmd_edit_state(
+    out_dir: Annotated[Path, typer.Argument(help="单张输出目录（含 _work/color_regions.json）")],
+) -> None:
+    """读取（首次会建立）图像编辑状态；stdout 输出 JSON 快照。"""
+    try:
+        result = editor_snapshot(out_dir)
+    except Exception as exc:  # noqa: BLE001
+        typer.echo(f"{type(exc).__name__}: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(json.dumps(result, ensure_ascii=False))
+
+
+@app.command("edit-apply")
+def cmd_edit_apply(
+    out_dir: Annotated[Path, typer.Argument(help="单张输出目录")],
+    request_file: Annotated[Path, typer.Option("--request-file", help="请求 JSON（bindings/strokes/transitions）")],
+) -> None:
+    """保存图像编辑状态并重渲成品；stdout 输出 JSON 快照。"""
+    try:
+        payload = json.loads(request_file.read_text(encoding="utf-8"))
+        result = apply_editor(out_dir, payload)
+    except Exception as exc:  # noqa: BLE001
+        typer.echo(f"{type(exc).__name__}: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(json.dumps(result, ensure_ascii=False))
+
+
+@app.command("edit-suggest")
+def cmd_edit_suggest(
+    out_dir: Annotated[Path, typer.Argument(help="单张输出目录")],
+    band: Annotated[Optional[int], typer.Option("--band", help="过渡带半宽（像素，默认按图幅自动）")] = None,
+    limit: Annotated[int, typer.Option("--limit", help="最多添加几组边界过渡")] = 6,
+) -> None:
+    """按相邻色区边界自动建议波点过渡带，并保存重渲；stdout 输出 JSON 快照。"""
+    try:
+        result = suggest_transitions(out_dir, {"band": band, "limit": limit})
     except Exception as exc:  # noqa: BLE001
         typer.echo(f"{type(exc).__name__}: {exc}", err=True)
         raise typer.Exit(1) from exc

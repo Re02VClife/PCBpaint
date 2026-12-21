@@ -2,7 +2,7 @@
 
 > 给后续接手的 agent / 维护者。只写「改代码前必须知道的事实」和「改完怎么验」，
 > 用户文档看 `README.md`，接口契约看 `docs/CONTRACT.md`。
-> 事实快照：**2026-12-21**（V1.3.2 / 520 个测试 / 色号库 revision 5 / 11 套 / 碎片只提示）。
+> 事实快照：**2026-12-21**（V1.3.2 / 527 个测试 / 色号库 revision 5 / 11 套 / 碎片只提示）。
 
 ---
 
@@ -26,14 +26,14 @@
 
 ```powershell
 .\.venv\Scripts\python.exe -m pcb_art doctor          # 配置 / ComfyUI / EDA 三块状态
-.\.venv\Scripts\python.exe -m pytest                  # 期望 519 passed, 1 skipped（合计 520）
+.\.venv\Scripts\python.exe -m pytest                  # 期望 526 passed, 1 skipped（合计 527）
 .\.venv\Scripts\python.exe -m pcb_paint palettes list # 期望 12 行（见 §8 坑 3）
 ```
 
 当前基线（2026-12-21）：ComfyUI 状态以 `/pcb/health` 为准、EDA **4.1.126 daemon 正常**、
 `palettes/pcb_colors.json` **revision 5 / 11 套**、工作区干净（最近交付见 §11）。
 
-> 测试统计：`pytest -q` 实际输出 **519 passed, 1 skipped**（合计 520）。
+> 测试统计：`pytest -q` 实际输出 **526 passed, 1 skipped**（合计 527）。
 > 注意 `pyproject.toml` 的 `addopts` 已含 `-q`，命令行再加 `-q` 等于 `-qq`，
 > **会吞掉最后的统计行**；要看汇总用 `.\.venv\Scripts\python.exe -m pytest`（不带 `-q`）
 > 或 `-o addopts=""`。
@@ -61,10 +61,10 @@ pcb_paint/
   cli.py                # one / batch / palettes / art / remap
 
 dsh-plugin/
-  index.js              # 装配 9 个 Service + 注册路由与工具
+  index.js              # 装配 10 个 Service + 注册路由与工具
   client.js             # 右侧栏面板（React.createElement，无构建）
-  lib/routes.js         # /pcb/*（18 条）
-  lib/services/         # palette / job / prompt / prompt-library / preset / workflow / gallery / comfy / fs / import
+  lib/routes.js         # /pcb/*（21 条）
+  lib/services/         # palette / job / prompt / prompt-library / preset / workflow / gallery / comfy / fs / import / regions / editor
   lib/security/         # path-guard / request-validator（CSRF + Origin）
   lib/runtime/          # python-runner + event-parser
 
@@ -143,6 +143,34 @@ projects/                # 运行产物，不进 git
   任务幂等键包含色号库文件内容哈希（`_paletteStamp`），所以勾选 / 改色后同一请求会开新任务，不会命中旧结果。
   回归测试在 `tests/test_enabled_colors.py`。
 
+### 5.4.1 图像编辑模块（2026-12-21 新增）
+- 入口：「运行记录」成功作品 → `✎ 图像编辑`；全屏弹窗在 `dsh-plugin/client.js` 的 `ImageEditor`。路由
+  `GET /pcb/edit?outDir=…` / `PUT /pcb/edit` / `POST /pcb/edit/suggest` → `EditorService` → CLI
+  `pcb_paint edit-state | edit-apply --request-file | edit-suggest` → `pcb_paint/editor.py`。
+- 编辑状态在 `<out>/_work/editor/`：`state.json`（`version/revision/updated_at/bindings/strokes/transitions`）、
+  `base_labels.png`（从当前 `_work/layers` 蒙版 + mapping 还原的基线色区图，RGB=色区 hex）、`labels.png`（当前）。
+  `generated.png` 永远不动；首次 `GET /pcb/edit` 只建立状态和这两个 PNG，不改成品。
+- **绑定**：`bindings` 是 `{c1: [role,...]}`，不限唯一、不限个数（一个色区可绑多层，多个色区可同层；全空拒绝）。
+  角色蒙版 = 绑到该角色的所有色区标签并集。`color_regions.bindings` + `editor:true` 表示已进入编辑模式；
+  `ColorMapEditor` 看到 `bindings` 就自动收起。`mapping` 保留旧 1:1 记录只为兼容；`remap_one` 看到
+  `_work/editor/state.json` 会拒绝再走旧映射。UI「恢复自动匹配的一对一绑定」用 `snapshot.defaultBindings`。
+- **笔画**：`strokes[] = {id,tool:'leaf'|'round'|'erase',region?,points:[[x,y]...],size}`（像素坐标，size=笔宽）。
+  每次 `apply_editor` 都从 `base_labels.png` 重放；柳叶笔只用首尾两点画 `sin(πt)^0.7` 梭形，圆头笔折线+圆帽，
+  erase 用 `base_labels` 恢复。撤销=去掉最后一笔再重放。SVG/`layer_manifest.json` 在手工编辑后删除，**只重渲
+  PNG 预览，不重出制造终稿**。
+- **波点过渡**：`transitions[] = {id,name,enabled,fromRole,toRole,polygons:[[[x,y],...]],dotSize,pitch,angle,gradient,source?,fromRegion?,toRegion?}`。
+  `_apply_transitions` 先按当前两个角色蒙版算 `dA,dB` 的 `cv2.distanceTransform`，`s=dA-dB` 在 mask 内 1%/99%
+  归一化成 `t`，`tc=clip((t-.5)*gradient+.5)`；比较两个交接层 palette 色的 sRGB 相对亮度，深色=墨点、浅色=底，
+  目标混合灰度 `ga*(1-tc)+gb*tc` 得到深色覆盖率 `cov=(亮-混合)/(亮-深)`，`cov**(1/dotSize)`；用旋转点阵阈值场
+  `(cos(2πu)+cos(2πv)+2)/4 < cov` 画点，M 内清空所有角色后重填 ink/paper。角色停用、框内没有同时覆盖两层 ⇒ 跳过 + warning。
+  `suggest_transitions` 按相邻色区边界 `dilate(A,k)&dilate(B,k)` 生成多边形（默认带半宽≈短边1.2%，最多6组，跳过已建议 pair）。
+  手动矩形未给 from/to 时 `_infer_role_pair` 取框内面积最大的两个生成色区各自可见主角色（不是 role_mask 计数，
+  避免一对多把同色区两个角色误当两个交接层）。
+- **模型标过渡**：`client.js` 的 `TRANSITION_PROMPT_APPEND` 只在勾选「让模型标出过渡区」时追加到本次生成
+  `prompt` 末尾（`form.markTransitions` 不发给 `/pcb/run`，append 后 `prompt` 随请求进入幂等键）；提示只是引导，
+  真正进入图层的过渡区仍靠编辑器「自动建议/矩形」圈定。
+- 测试：`tests/test_editor.py`（初始化/空改==原图、一对多、柳叶/圆头/擦除、自动建议、灰度波点、参数变化、warning、推断）。
+
 ### 5.5 改提示词 / 生成参数
 - 默认提示词是 `pcb_paint/palette.py` 的 `FREE_COLOR_PROMPT`，`PcbPalette.prompt()` 直接返回它，
   **与色号库无关**（2026-12-18 改）：只限定「严格 5 种颜色」，不写任何十六进制色号 / 色相 / 板层，
@@ -178,7 +206,7 @@ projects/                # 运行产物，不进 git
 
 | 改了什么 | 必须跑 / 看什么 |
 |---|---|
-| Python 任意模块 | `pytest`（519 passed, 1 skipped）、`pcb_art doctor` |
+| Python 任意模块 | `pytest`（526 passed, 1 skipped）、`pcb_art doctor` |
 | `state.py` / 审批 | `pytest tests/test_state.py`，并手工确认旧审批会失效 |
 | 分层 / 输出 | `pcb_paint one` 一张，检查 5 PNG 尺寸=原图、分层 RGBA、转换图 RGB；`tests/test_color_regions.py` 覆盖识色 + 自动匹配 + remap |
 | UI（client.js） | 打开右侧栏四 tab 截图；深色主题下对比度；1024 视口 tab 不折行 |
@@ -202,7 +230,7 @@ projects/                # 运行产物，不进 git
 
 ```powershell
 .\.venv\Scripts\python.exe -m compileall -q pcb_art pcb_paint   # 语法/导入级检查
-.\.venv\Scripts\python.exe -m pytest                            # 519 passed, 1 skipped
+.\.venv\Scripts\python.exe -m pytest                            # 526 passed, 1 skipped
 ```
 
 动了 `dsh-plugin/` 再补一条 JS 语法检查：`node --check dsh-plugin/client.js`（`index.js` 是 ESM，
@@ -302,7 +330,7 @@ git log --oneline -1 origin/main  # 必须是本次 commit
 ### 9.3 `/pcb/*` 路由
 
 `probe` `health` `palettes`(GET/PUT) `prompt` `prompts`(GET/PUT) `presets`(GET/PUT) `workflows`
-`gallery` `comfy` `file` `open`(POST) `import`(POST) `run`(POST) `remap`(POST) `jobs` `jobs/:id`(GET/DELETE) `jobs/:id/cancel`
+`gallery` `comfy` `file` `open`(POST) `import`(POST) `run`(POST) `remap`(POST) `edit`(GET/PUT) `edit/suggest`(POST) `jobs` `jobs/:id`(GET/DELETE) `jobs/:id/cancel`
 
 > `DELETE /pcb/jobs/:id?purge=1` 是软删记录（可选连产物一起删，服务端只允许删 `outputDir/<id>` 这一层）；
 > 运行中的任务返回 409 `job_active`。`POST /pcb/open` 调资源管理器打开/选中，
@@ -316,6 +344,7 @@ projects/<name>/           source/ prompts/ previews/ final/ layers/ eda/ report
 <palette outputDir>/<job_id>/<NN>_<stem>/
   00_转换图.png 01_分层_丝印.png 02_分层_铜.png 03_分层_露铜.png 04_分层_基材.png
   _work/{generated.png,fitted.png,prompt.md,color_regions.json,layers/}
+  编辑后：_work/editor/{state.json,base_labels.png,labels.png}（generated.png 不变；旧 layers/*.svg / layer_manifest.json 删除）
 stateDir/jobs/<job_id>/   job.json  events.jsonl  stdout.log  stderr.log
 stateDir/imports/         <时间戳>_<原文件名>   （浏览器形态 / 剪贴板截图的兜底副本）
 stateDir/prompts.json     用户自存的多套提示词
@@ -340,6 +369,7 @@ stateDir/presets.json     收藏的固定图库目录
 
 | commit | 内容 |
 |---|---|
+| （本次） | 图像编辑模块：`pcb_paint/editor.py` + `EditorService` + `/pcb/edit`(GET/PUT) + `/pcb/edit/suggest` + 全屏 `ImageEditor`（运行记录 → ✎ 图像编辑）。生成色区 ↔ PCB 色卡一对多绑定（`bindings`，任意多对多，至少一个）；`strokes` 柳叶笔/圆头笔/橡皮从 `base_labels.png` 重放；`transitions` 波点过渡按 `dA-dB` 距离场 + 两交接层灰度亮度做阈值点阵（dotSize/pitch/angle/gradient 可调），支持沿边界自动建议与矩形框选；手工编辑删除旧 SVG/manifest（只重渲 PNG，不重新生图）；生成参数页加「让模型标出过渡区」提示词附加开关；新增 `tests/test_editor.py`（7 项），UI E2E 19/19；526 passed, 1 skipped。 |
 | （本次） | 色卡勾选框：每个色卡 5 个色号前加 checkbox（默认全选，至少留一种颜色）；`PcbPalette.enabled` + `PaletteLibrary.set_enabled` + `PUT /pcb/palettes {slug,field,enabled,expectedRevision}`；`render_outputs` 对部分停用按绘制顺序跳过该颜色（取消基材 → 5 色变 4 色，分层变透明；mask 停用回落 Lab 最近启用色）；`color_regions.disabled_roles` 标注；JobService 幂等键加入色号库文件哈希，勾选后同参数会新开任务；新增 `tests/test_enabled_colors.py`，519 passed, 1 skipped。 |
 | （本次） | 平涂风格提示词：逐张反推 `D:\Pictures\平涂风格` 的 23 张参考图并汇总到 `docs/style-prompts/平涂风格.md`；把 `FREE_COLOR_PROMPT` 重写为「现代二次元平涂插画海报」共性（硬边大色块 + 清晰线稿/无描边块面 + 成束长发 + 平面海报背景 + 限量配色 + 强剪影），保留原图约束与自由五色；`JobService.PIPELINE_REVISION` 升到 `flat-anime-v2`；新增文档同步/23 张覆盖率测试，514 passed, 1 skipped。 |
 | （本次） | 自由五色：默认图生图提示词改为「以原图为准、严格 5 色、色号自选（不写任何 hex / 色相 / 板层）」，`PcbPalette.prompt()` 与色号库脱钩；新增 `pcb_paint/regions.py` 用确定性 Lab k-means 识别 5 个色区并按 Lab 距离自动匹配 5 个板层角色；`worker` 改用量色目标为识别色的量化 + 色号库真实色渲染，产物 / 事件新增 `color_regions`；新增 `pcb_paint remap` / `POST /pcb/remap` / `RegionsService`：手动改 `mapping` 即重渲（不重生图），`reuse` 保留手动 mapping；UI「运行记录」加「五色 → 板层」折叠编辑器；测试 508→513 passed。 |

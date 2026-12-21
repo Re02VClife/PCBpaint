@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { resolveConfig } from './lib/config.js'
 import { PythonRunner } from './lib/runtime/python-runner.js'
 import { ComfyService } from './lib/services/comfy-service.js'
+import { EditorService } from './lib/services/editor-service.js'
 import { FsService } from './lib/services/fs-service.js'
 import { GalleryService } from './lib/services/gallery-service.js'
 import { ImportService } from './lib/services/import-service.js'
@@ -50,6 +51,7 @@ export function apply(ctx, rawConfig) {
     imports: new ImportService(config),
     comfy: new ComfyService(config),
     regions: new RegionsService({ config, paths }),
+    editor: new EditorService({ config, paths }),
     jobs: new JobService({ config, runner: new PythonRunner(config), logger: ctx.logger }),
   }
 

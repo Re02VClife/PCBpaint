@@ -50,6 +50,7 @@
 
 | commit | 内容 |
 |---|---|
+| （本次） | 编辑器反馈修复：① 色卡绑定改成**节点图拖线**：左侧生成色节点输出圆点 → 右侧 PCB 色节点拖线新增绑定（一个生成色可连多层，多个生成色可连同一层；点击连线断开；连线按生成色 hex 着色）；② 修复自动边界过渡「糊成一坨」：旧版把环形边界用 `findContours(RETR_EXTERNAL)` 填满内部（曾覆盖 69.6% 画面），且角色不随绑定更新。现自动过渡只存 `fromRegion/toRegion/band` 动态算真实细带 + 仅取少量局部连通斑块（总面积约 ≤3.5%）、角色跟随当前绑定、加过渡带宽滑杆、旧 state 打开时自动迁移。`tests/test_editor.py` 加 2 项，529 passed, 1 skipped；节点图/拖动/断线/多对一 UI E2E 19/19。 |
 | （本次） | 编辑器增强：大图上方加「色块编辑 / 成品预览」切换（只读成品按 revision 重载）；右侧加「PCB 色系」下拉（`GET /pcb/palettes`），`PUT /pcb/edit {palette}` 切到其他色号库并重渲、更新 meta 的 palette 快照（不改色区/笔画/过渡区）；`tests/test_editor.py` 加色系切换测试（8 项），527 passed, 1 skipped。 |
 | （本次修复） | 真实 UI 反馈修复：① 运行记录任务行右上角新增「✎ 编辑」快捷入口（`data-pcb-edit-quick`，选了首个 done 且有 color_regions 的 item；不必滚到详情底部才看到按钮）；② `/pcb/file` 对 `JobService.isKnownImagePath`（任务 source / request.image）放行 allowRoots 外的原图，修复成品图库原图缩略图 403 裂图（未知越界路径仍 403）。 |
 | （本次） | 图像编辑模块：`pcb_paint/editor.py` + `EditorService` + `/pcb/edit`(GET/PUT) + `/pcb/edit/suggest` + 全屏 `ImageEditor`（运行记录 → ✎ 图像编辑）。生成色区 ↔ PCB 色卡一对多绑定（`bindings`，任意多对多，至少一个）；`strokes` 柳叶笔/圆头笔/橡皮从 `base_labels.png` 重放；`transitions` 波点过渡按 `dA-dB` 距离场 + 两交接层灰度亮度做阈值点阵（dotSize/pitch/angle/gradient 可调），支持沿边界自动建议与矩形框选；手工编辑删除旧 SVG/manifest（只重渲 PNG，不重新生图）；生成参数页加「让模型标出过渡区」提示词附加开关；新增 `tests/test_editor.py`（7 项），UI E2E 19/19；526 passed, 1 skipped。 |

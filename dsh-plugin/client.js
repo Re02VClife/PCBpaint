@@ -1644,10 +1644,14 @@ window.__ModuleLoader__.load({
       const [dirty, setDirty] = useState(false)
       const [view, setView] = useState('labels')
       const [paletteList, setPaletteList] = useState([])
+      const [wireGeometry, setWireGeometry] = useState({})
+      const [linking, setLinking] = useState(null)
       const busyRef = useRef(false)
       const canvasRef = useRef(null)
       const baseImageRef = useRef(null)
       const dragRef = useRef(null)
+      const graphRef = useRef(null)
+      const linkingRef = useRef(null)
 
       const regionHex = useMemo(() => {
         const m = {}
@@ -1719,6 +1723,43 @@ window.__ModuleLoader__.load({
         return () => { alive = false }
       }, [snap?.revision, snap?.labels, loadLabelsIntoCanvas])
 
+      const measureWires = useCallback(() => {
+        const root = graphRef.current
+        if (!root || !bindings) { setWireGeometry({}); return }
+        const box = root.getBoundingClientRect()
+        const next = {}
+        for (const [rid, roles] of Object.entries(bindings)) {
+          const sp = root.querySelector(`[data-pcb-port="from:${rid}"]`)
+          if (!sp) continue
+          const sr = sp.getBoundingClientRect()
+          for (const role of roles ?? []) {
+            const tp = root.querySelector(`[data-pcb-port="to:${role}"]`)
+            if (!tp) continue
+            const tr = tp.getBoundingClientRect()
+            next[`${rid}:${role}`] = {
+              x1: sr.left + sr.width / 2 - box.left, y1: sr.top + sr.height / 2 - box.top,
+              x2: tr.left + tr.width / 2 - box.left, y2: tr.top + tr.height / 2 - box.top,
+            }
+          }
+        }
+        setWireGeometry(next)
+      }, [bindings])
+
+      useEffect(() => {
+        if (!snap) return undefined
+        const raf = requestAnimationFrame(measureWires)
+        return () => cancelAnimationFrame(raf)
+      }, [measureWires, snap?.palette?.slug, paletteList, busy])
+
+      useEffect(() => {
+        const root = graphRef.current
+        if (!root || typeof ResizeObserver === 'undefined') return undefined
+        const observer = new ResizeObserver(() => measureWires())
+        observer.observe(root)
+        window.addEventListener('resize', measureWires)
+        return () => { observer.disconnect(); window.removeEventListener('resize', measureWires) }
+      }, [measureWires, snap?.revision])
+
       const commit = useCallback(async (patch) => {
         if (busyRef.current) return false
         busyRef.current = true
@@ -1756,6 +1797,60 @@ window.__ModuleLoader__.load({
         setBindings(next)
         const ok = await commit({ transitions, strokes, bindings: next })
         if (!ok) setBindings(prev)
+      }
+
+      const connectBinding = async (rid, role) => {
+        if (busyRef.current || !bindings) return
+        if ((bindings[rid] ?? []).includes(role)) return
+        const prev = bindings
+        const next = { ...prev, [rid]: [...(prev[rid] ?? []), role] }
+        setBindings(next)
+        const ok = await commit({ transitions, strokes, bindings: next })
+        if (!ok) setBindings(prev)
+        else setStatus(`已连接 ${rid} → ${roleLabel(role)}`)
+      }
+
+      const beginLink = (e, rid) => {
+        if (busyRef.current || !graphRef.current) return
+        e.preventDefault()
+        e.stopPropagation()
+        try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* 忽略 */ }
+        const root = graphRef.current
+        const box = root.getBoundingClientRect()
+        const sr = e.currentTarget.getBoundingClientRect()
+        const next = {
+          from: rid,
+          x1: sr.left + sr.width / 2 - box.left, y1: sr.top + sr.height / 2 - box.top,
+          x: e.clientX - box.left, y: e.clientY - box.top, hover: null,
+        }
+        linkingRef.current = next
+        setLinking(next)
+      }
+
+      const moveLink = (e) => {
+        const cur = linkingRef.current
+        if (!cur || !graphRef.current) return
+        const box = graphRef.current.getBoundingClientRect()
+        const el = document.elementFromPoint(e.clientX, e.clientY)
+        const target = el?.closest?.('[data-pcb-role-node]')
+        const next = { ...cur, x: e.clientX - box.left, y: e.clientY - box.top, hover: target?.getAttribute('data-pcb-role') ?? null }
+        linkingRef.current = next
+        setLinking(next)
+      }
+
+      const endLink = (e) => {
+        const cur = linkingRef.current
+        if (!cur) return
+        linkingRef.current = null
+        setLinking(null)
+        const el = document.elementFromPoint(e.clientX, e.clientY)
+        const role = el?.closest?.('[data-pcb-role-node]')?.getAttribute('data-pcb-role')
+        if (role) void connectBinding(cur.from, role)
+      }
+
+      const cancelLink = () => {
+        linkingRef.current = null
+        setLinking(null)
       }
 
       const resetBindings = async () => {
@@ -1996,6 +2091,18 @@ window.__ModuleLoader__.load({
       const paletteDisabled = snap.palette?.enabled ?? {}
       const paletteChoices = (paletteList.length ? paletteList : (snap.palette?.slug ? [snap.palette] : []))
       const currentPalette = paletteChoices.find((p) => p.slug === snap.palette?.slug) ?? snap.palette ?? null
+      const wirePath = (g) => {
+        const dx = Math.max(16, Math.abs(g.x2 - g.x1) * 0.5)
+        const f = (v) => Number(v).toFixed(1)
+        return `M ${f(g.x1)} ${f(g.y1)} C ${f(g.x1 + dx)} ${f(g.y1)}, ${f(g.x2 - dx)} ${f(g.y2)}, ${f(g.x2)} ${f(g.y2)}`
+      }
+      const wires = []
+      for (const r of snap.regions ?? []) {
+        for (const role of bindings?.[r.id] ?? []) {
+          const g = wireGeometry[`${r.id}:${role}`]
+          if (g) wires.push({ key: `${r.id}:${role}`, rid: r.id, role, hex: r.hex, ...g })
+        }
+      }
 
       const sliderRow = (tr, field, label, min, max, step, fmt) => h('label', {
         key: field, style: { display: 'grid', gridTemplateColumns: '74px 1fr 46px', alignItems: 'center', gap: 6, fontSize: 10 },
@@ -2101,51 +2208,113 @@ window.__ModuleLoader__.load({
                   })),
                   h('span', { key: 'cur', style: { ...C.mono, fontSize: 9, color: muted, flex: 'none' } }, currentPalette?.slug ?? ''),
                 ]),
-                h('div', { key: 'd', style: { ...C.muted, fontSize: 9.5, lineHeight: 1.5, marginBottom: 4 } }, '一个生成色区可以同时绑定多个 PCB 颜色/板层（一对多）；多个色区也可绑同一层。点下方色块可把它设为当前画笔色区。'),
-                ... (snap.regions ?? []).map((r) => h('div', { key: r.id, style: { border: `1px solid ${border}`, borderRadius: 7, padding: 5, marginBottom: 4, background: paintRegion === r.id ? 'color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent)' : surface } }, [
-                  h('button', {
-                    key: 'hd', type: 'button',
-                    style: { display: 'flex', alignItems: 'center', gap: 5, background: 'transparent', border: 'none', padding: 0, width: '100%', cursor: 'pointer', color: text, textAlign: 'left' },
-                    onClick: () => setPaintRegion(r.id),
-                  }, [
-                    h('span', { key: 'sw', style: { width: 16, height: 16, borderRadius: 4, background: r.hex, border: `1px solid ${border}`, flex: 'none' } }),
-                    h('span', { key: 'id', style: { ...C.mono, fontWeight: 700 } }, r.id),
-                    h('span', { key: 'hex', style: { ...C.mono, fontSize: 9.5 } }, r.hex),
-                    h('span', { key: 'sh', style: { ...C.mono, fontSize: 9, color: muted, marginLeft: 'auto' } }, `${(Number(r.share) * 100).toFixed(1)}%`),
-                    paintRegion === r.id ? h('span', { key: 'cur', style: { fontSize: 9, color: muted } }, '当前') : null,
+                h('div', { key: 'd', style: { ...C.muted, fontSize: 9.5, lineHeight: 1.5, marginBottom: 4 } }, '从生成色卡右侧圆点拖到要绑定的 PCB 色卡：一个生成色可拖出多条连线（一对多），多个生成色也可连到同一个 PCB 色（多对一）。点击连线可断开；点生成色卡可设为当前画笔色区。'),
+                h('div', { key: 'graph', ref: graphRef, style: { position: 'relative', marginBottom: 5 } }, [
+                  h('div', { key: 'cols', style: { display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 40px minmax(0,1fr)', fontSize: 9.5, color: muted, marginBottom: 4 } }, [
+                    h('span', { key: 'l' }, '生成色卡'),
+                    h('span', { key: 'g' }),
+                    h('span', { key: 'r' }, 'PCB 色卡'),
                   ]),
-                  h('div', { key: 'roles', style: { display: 'flex', gap: 3, flexWrap: 'wrap', marginTop: 4 } },
-                    LAYER_META.map((layer) => {
-                      const on = (bindings?.[r.id] ?? []).includes(layer.key)
-                      return h('button', {
-                        key: layer.key, type: 'button', disabled: busy,
-                        'data-pcb-editor-binding': `${r.id}:${layer.key}`,
-                        title: `${layer.label} `,
+                  h('div', { key: 'wires', style: { position: 'absolute', inset: 0, zIndex: 1, pointerEvents: 'none' } },
+                    h('svg', { key: 'svg', style: { position: 'absolute', inset: 0, width: '100%', height: '100%', overflow: 'visible' } }, [
+                      ...wires.flatMap((w) => [
+                        h('path', {
+                          key: `hit:${w.key}`, d: wirePath(w), fill: 'none', stroke: 'rgba(0,0,0,0)', strokeWidth: 14, strokeLinecap: 'round',
+                          style: { pointerEvents: 'stroke', cursor: 'pointer' },
+                          'data-pcb-wire': w.key,
+                          onClick: () => { void toggleBinding(w.rid, w.role) },
+                        }),
+                        h('path', {
+                          key: `vis:${w.key}`, d: wirePath(w), fill: 'none', stroke: w.hex, strokeWidth: 2.4, strokeLinecap: 'round',
+                          opacity: 0.95, style: { pointerEvents: 'none' },
+                        }),
+                      ]),
+                      linking ? h('path', {
+                        key: 'linking', d: wirePath({ x1: linking.x1, y1: linking.y1, x2: linking.x, y2: linking.y }),
+                        fill: 'none', stroke: regionHex[linking.from] ?? 'var(--dsw-alias-brand-primary)', strokeWidth: 2,
+                        strokeDasharray: '4 3', style: { pointerEvents: 'none' },
+                      }) : null,
+                    ])
+                  ),
+                  h('div', { key: 'grid', style: { display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 40px minmax(0,1fr)', position: 'relative', zIndex: 2, alignItems: 'start', pointerEvents: 'none' } }, [
+                    h('div', { key: 'left', style: { display: 'flex', flexDirection: 'column', gap: 6 } }, (snap.regions ?? []).map((r) => {
+                      const active = paintRegion === r.id
+                      return h('div', {
+                        key: r.id, 'data-pcb-source-node': r.id,
                         style: {
-                          display: 'inline-flex', alignItems: 'center', gap: 3, border: `1px solid ${on ? 'var(--dsw-alias-brand-primary)' : border}`,
-                          borderRadius: 5, padding: '1px 4px', fontSize: 9, cursor: busy ? 'default' : 'pointer',
-                          background: on ? 'color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent)' : 'transparent',
-                          color: text, opacity: busy ? 0.6 : 1, fontWeight: on ? 700 : 400,
+                          position: 'relative', boxSizing: 'border-box', minHeight: 42, padding: '4px 5px', borderRadius: 7,
+                          pointerEvents: 'auto',
+                          border: `1px solid ${active ? 'var(--dsw-alias-brand-primary)' : border}`,
+                          background: active ? 'color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent)' : surface,
                         },
-                        onClick: () => { void toggleBinding(r.id, layer.key) },
                       }, [
-                        h('span', { key: 'c', style: { width: 9, height: 9, borderRadius: 2, background: paletteColors[layer.key] ?? '#888', border: `1px solid ${border}`, flex: 'none' } }),
-                        layer.label,
-                        paletteDisabled[layer.key] === false ? '（停用）' : '',
+                        h('button', {
+                          key: 'pick', type: 'button', title: '设为当前画笔色区', onClick: () => setPaintRegion(r.id),
+                          style: { display: 'flex', alignItems: 'center', gap: 4, width: '100%', minWidth: 0, padding: 0, border: 'none', background: 'transparent', color: text, textAlign: 'left', cursor: 'pointer' },
+                        }, [
+                          h('span', { key: 'sw', style: { width: 14, height: 14, borderRadius: 4, background: r.hex, border: `1px solid ${border}`, flex: 'none' } }),
+                          h('span', { key: 'id', style: { ...C.mono, fontWeight: 700, fontSize: 10, flex: 'none' } }, r.id),
+                          h('span', { key: 'meta', style: { display: 'flex', flexDirection: 'column', minWidth: 0, lineHeight: 1.2 } }, [
+                            h('span', { key: 'hex', style: { ...C.mono, fontSize: 8.5 } }, r.hex),
+                            h('span', { key: 'sh', style: { ...C.mono, fontSize: 8.5, color: muted } }, `${(Number(r.share) * 100).toFixed(1)}%${active ? ' · 当前' : ''}`),
+                          ]),
+                        ]),
+                        h('button', {
+                          key: 'port', type: 'button', title: '按住拖到右侧 PCB 色卡建立连线', 'data-pcb-port': `from:${r.id}`,
+                          onPointerDown: (e) => beginLink(e, r.id), onPointerMove: moveLink, onPointerUp: endLink, onPointerCancel: cancelLink,
+                          style: {
+                            position: 'absolute', right: -7, top: '50%', transform: 'translateY(-50%)', width: 14, height: 14,
+                            padding: 0, boxSizing: 'border-box', borderRadius: '50%', border: `2px solid ${surface}`,
+                            background: 'var(--dsw-alias-brand-primary)', cursor: 'grab', touchAction: 'none', zIndex: 4,
+                          },
+                        }, null),
                       ])
-                    })) ,
-                ])),
-                h('button', { key: 'resetb', type: 'button', style: compactBtn, disabled: busy, onClick: resetBindings }, '恢复自动匹配的一对一绑定'),
+                    })),
+                    h('div', { key: 'gap' }),
+                    h('div', { key: 'right', style: { display: 'flex', flexDirection: 'column', gap: 6 } }, LAYER_META.map((layer) => {
+                      const on = (snap.regions ?? []).filter((r) => (bindings?.[r.id] ?? []).includes(layer.key)).length
+                      const hot = linking?.hover === layer.key
+                      return h('div', {
+                        key: layer.key, 'data-pcb-role-node': layer.key, 'data-pcb-role': layer.key, title: layer.desc,
+                        style: {
+                          position: 'relative', boxSizing: 'border-box', minHeight: 42, padding: '4px 5px', borderRadius: 7,
+                          pointerEvents: 'auto',
+                          border: `1px solid ${hot ? 'var(--dsw-alias-brand-primary)' : border}`,
+                          background: hot ? 'color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent)' : surface,
+                          opacity: paletteDisabled[layer.key] === false ? 0.55 : 1,
+                        },
+                      }, [
+                        h('span', { key: 'sw', style: { width: 14, height: 14, borderRadius: 4, background: paletteColors[layer.key] ?? '#888', border: `1px solid ${border}`, flex: 'none' } }),
+                        h('span', { key: 'lbl', style: { display: 'flex', flexDirection: 'column', minWidth: 0, lineHeight: 1.2, flex: 1, gap: 1 } }, [
+                          h('span', { key: 'n', style: { fontSize: 10, fontWeight: on > 0 ? 700 : 400 } }, layer.label),
+                          h('span', { key: 'meta', style: { ...C.mono, fontSize: 8.5, color: muted } }, `${paletteColors[layer.key] ?? '—'}${on ? ` · 入 ${on}` : ''}`),
+                        ]),
+                        h('span', {
+                          key: 'port', 'data-pcb-port': `to:${layer.key}`,
+                          style: {
+                            position: 'absolute', left: -7, top: '50%', transform: 'translateY(-50%)', width: 14, height: 14,
+                            boxSizing: 'border-box', borderRadius: '50%', border: `2px solid ${surface}`,
+                            background: hot ? 'var(--dsw-alias-brand-primary)' : (on ? 'var(--dsw-alias-brand-primary)' : border), zIndex: 4,
+                          },
+                        }),
+                      ])
+                    })),
+                  ]),
+                ]),
+                h('div', { key: 'resetRow', style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } }, [
+                  h('button', { key: 'resetb', type: 'button', style: compactBtn, disabled: busy, onClick: resetBindings }, '恢复自动匹配'),
+                  h('span', { key: 'wirehint', style: { ...C.muted, fontSize: 9 } }, '拖动连线建立绑定；点连线断开'),
+                ]),
               ]),
               h('div', { key: 'tr', style: { ...C.card, padding: 8 } }, [
                 h('div', { key: 'h', style: { fontSize: 12, fontWeight: 700, marginBottom: 4 } }, '2 · 波点过渡'),
                 h('div', { key: 'd', style: { ...C.muted, fontSize: 9.5, lineHeight: 1.5, marginBottom: 5 } },
-                  '每个过渡区可单独设置交接的两个图层、波点大小、点距、排列角度、渐变率。点由两个交接层的灰度决定：深色为墨点、浅色为底，点沿 A→B 逐渐变大或变小。'),
+                  '每个过渡区可单独设置波点大小、点距、排列角度、渐变率；手动框选的区还可手选交接图层。点由两个交接层的灰度决定：深色为墨点、浅色为底。自动建议只会在边界上挑少量局部斑块，不会把整张图铺满网点。'),
                 h('div', { key: 'acts', style: { display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 5 } }, [
-                  h('button', { key: 'sug', type: 'button', style: compactBtn, disabled: busy, onClick: suggestTransitions }, '沿色区边界自动建议过渡区'),
+                  h('button', { key: 'sug', type: 'button', style: compactBtn, disabled: busy, onClick: suggestTransitions, 'data-pcb-editor-suggest': 'true' }, '自动挑局部过渡斑块'),
                   mode === 'rect' ? h('span', { key: 'rh', style: { ...C.muted, fontSize: 9 } }, '正在框选…') : null,
                 ]),
-                transitions.length === 0 ? h('div', { key: 'none', style: { ...C.muted, fontSize: 9.5 } }, '暂无过渡区：点「沿边界自动建议」或用「▭ 矩形过渡区」在画面上框一个区域。') : null,
+                transitions.length === 0 ? h('div', { key: 'none', style: { ...C.muted, fontSize: 9.5 } }, '暂无过渡区：点「自动挑局部过渡斑块」或用「▭ 矩形过渡区」在画面上框一个区域。') : null,
                 ...transitions.map((tr) => h('div', { key: tr.id, style: { border: `1px solid ${selected === tr.id ? 'var(--dsw-alias-brand-primary)' : border}`, borderRadius: 6, padding: 4, marginBottom: 4, opacity: tr.enabled ? 1 : 0.6 } }, [
                   h('div', { key: 'head', style: { display: 'flex', alignItems: 'center', gap: 4 } }, [
                     h('input', { key: 'en', type: 'checkbox', checked: tr.enabled !== false, disabled: busy, onChange: () => { void toggleTransition(tr.id) } }),
@@ -2154,7 +2323,8 @@ window.__ModuleLoader__.load({
                     h('button', { key: 'del', type: 'button', style: { ...compactBtn, color: TONE.error }, disabled: busy, onClick: () => { void removeTransition(tr.id) } }, '删'),
                   ]),
                   selected === tr.id ? h('div', { key: 'edit', style: { display: 'flex', flexDirection: 'column', gap: 3, marginTop: 4 } }, [
-                    h('div', { key: 'roles', style: { display: 'flex', gap: 4, alignItems: 'center', fontSize: 10 } }, [
+                    tr.source === 'auto-boundary' && tr.fromRegion && tr.toRegion ? h('div', { key: 'roles', style: { fontSize: 9.5, color: muted, lineHeight: 1.5 } },
+                      `交接层跟随生成色区绑定：${roleLabel(tr.fromRole)} → ${roleLabel(tr.toRole)}（${tr.fromRegion} ↔ ${tr.toRegion}）`) : h('div', { key: 'roles', style: { display: 'flex', gap: 4, alignItems: 'center', fontSize: 10 } }, [
                       h('span', { key: 'a', style: { color: muted } }, 'A→B'),
                       h('select', { key: 'from', value: tr.fromRole, disabled: busy, style: { ...C.select, flex: 1, minWidth: 0, padding: '2px 4px', fontSize: 10 },
                         onChange: (e) => { if (e.target.value !== tr.toRole) patchTransition(tr.id, { fromRole: e.target.value }) } },
@@ -2164,6 +2334,7 @@ window.__ModuleLoader__.load({
                         onChange: (e) => { if (e.target.value !== tr.fromRole) patchTransition(tr.id, { toRole: e.target.value }) } },
                         LAYER_META.map((l) => h('option', { key: l.key, value: l.key }, `${l.label}${paletteDisabled[l.key] === false ? '（停用）' : ''}`))),
                     ]),
+                    tr.source === 'auto-boundary' && tr.fromRegion && tr.toRegion ? sliderRow(tr, 'band', '过渡带宽', 2, 30, 1, (v) => `${v * 2}px`) : null,
                     sliderRow(tr, 'dotSize', '波点大小', 0.4, 2.2, 0.05, (v) => `${v.toFixed(2)}×`),
                     sliderRow(tr, 'pitch', '点间距', 2, 120, 1, (v) => `${v}px`),
                     sliderRow(tr, 'angle', '排列角度', 0, 180, 1, (v) => `${v}°`),

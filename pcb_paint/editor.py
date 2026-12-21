@@ -37,6 +37,11 @@ _PAINT_ORDER = ("mask", "substrate", "copper_mask", "copper", "silk")
 _DEFAULT_DOTSIZE = 1.0
 _DEFAULT_GRADIENT = 1.0
 _DEFAULT_ANGLE = 45.0
+#: 自动边界建议：带宽半宽 = 短边 × 此比例；只取「局部小斑块」，不把整条边界网铺满。
+_AUTO_BAND_FRACTION = 0.008
+_AUTO_MAX_TOTAL_FRACTION = 0.035
+_AUTO_MAX_COMPONENT_FRACTION = 0.05
+_AUTO_MIN_COMPONENT_FRACTION = 0.00015
 
 
 class EditorError(ValueError):
@@ -398,6 +403,53 @@ def _default_pitch(w: int, h: int) -> int:
     return max(4, int(round(min(w, h) / 96.0)))
 
 
+def _default_band(w: int, h: int) -> int:
+    return max(3, int(round(min(w, h) * _AUTO_BAND_FRACTION)))
+
+
+def _auto_band_mask(
+    labels: np.ndarray, from_index: int, to_index: int, band: int
+) -> np.ndarray:
+    """自动边界过渡蒙版：真实细带 + 只保留局部连通斑块。
+
+    直接对「所有相邻边界」取 dilate 交集，在细密插画上会覆盖大半张图；而把带孔洞的带
+    用 cv2.findContours(RETR_EXTERNAL) 再填多边形，还会把带圈住的整个内部都涂满。
+    这里返回真实栅格 mask，并过滤掉连接成整片边界的巨型连通域，只按面积限额取少量
+    局部斑块用于「自动建议」；大区域过渡由用户矩形框选决定。
+    """
+    a = (labels == from_index).astype(np.uint8)
+    b = (labels == to_index).astype(np.uint8)
+    if not a.any() or not b.any():
+        return np.zeros(labels.shape, dtype=bool)
+    radius = max(1, int(round(band)))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
+    band_mask = cv2.dilate(a, kernel).astype(bool) & cv2.dilate(b, kernel).astype(bool)
+    if not band_mask.any():
+        return band_mask
+    total_px = labels.size
+    min_area = max(24, int(total_px * _AUTO_MIN_COMPONENT_FRACTION))
+    max_total = max(min_area, int(total_px * _AUTO_MAX_TOTAL_FRACTION))
+    max_single = max(min_area, int(total_px * _AUTO_MAX_COMPONENT_FRACTION))
+    n, comp, stats, _ = cv2.connectedComponentsWithStats(band_mask.astype(np.uint8), connectivity=8)
+    comps = sorted(
+        ((int(stats[k, cv2.CC_STAT_AREA]), k) for k in range(1, n)
+         if min_area <= stats[k, cv2.CC_STAT_AREA] <= max_single),
+        reverse=True,
+    )
+    selected: list[int] = []
+    chosen_area = 0
+    for area, k in comps:
+        if chosen_area + area <= max_total:
+            selected.append(k)
+            chosen_area += area
+    if not selected and comps:
+        # 简单图里只有一条长直边界时，单个连通域可能略大于总预算；允许取这一个紧凑斑块。
+        selected.append(comps[0][1])
+    if not selected:
+        return np.zeros(labels.shape, dtype=bool)
+    return np.isin(comp, selected)
+
+
 def _normalize_transitions(
     raw: Any,
     ids: list[str],
@@ -418,20 +470,6 @@ def _normalize_transitions(
     for i, item in enumerate(raw):
         if not isinstance(item, Mapping):
             raise EditorError("过渡区必须是对象")
-        polys_raw = item.get("polygons")
-        if not isinstance(polys_raw, list) or not polys_raw:
-            raise EditorError("过渡区缺少 polygons")
-        # 先规范化坐标并过滤空多边形
-        polys = []
-        for poly in polys_raw:
-            if not isinstance(poly, list) or len(poly) < 3:
-                continue
-            polys.append([_norm_point(p, w, h) for p in poly])
-        if not polys:
-            raise EditorError("过渡区至少要有一个有效多边形")
-        m = _rasterize_polygons(polys, w, h)
-        if not m.any():
-            continue
         tid = str(item.get("id") or "")
         if not tid or tid in used:
             j = i + 1
@@ -439,12 +477,44 @@ def _normalize_transitions(
                 j += 1
             tid = f"t{j}"
         used.add(tid)
-        from_role = item.get("fromRole")
-        to_role = item.get("toRole")
-        if from_role not in FIELDS or to_role not in FIELDS or from_role == to_role:
-            from_role, to_role = _infer_role_pair(m, ids, labels, bindings, role_masks)
+
+        from_region = str(item.get("fromRegion") or "")
+        to_region = str(item.get("toRegion") or "")
+        is_auto = (
+            str(item.get("source") or "") == "auto-boundary"
+            and from_region in ids and to_region in ids and from_region != to_region
+        )
+        if is_auto:
+            # 自动过渡永远跟随「生成色区 → 当前绑定角色」：用户改了绑定后它不会拿着旧角色继续乱画。
+            # 直接用 fromRegion/toRegion（由色区边界动态算细带），旧版 polygons 填满孔洞的坏数据作废。
+            current_bindings = bindings or {}
+            from_role = _visible_role(from_region, current_bindings)
+            to_role = _visible_role(to_region, current_bindings)
+            if not from_role or not to_role:
+                continue
+            polys: list[list[list[int]]] = []
+            m: np.ndarray | None = None
+        else:
+            polys_raw = item.get("polygons")
+            if not isinstance(polys_raw, list) or not polys_raw:
+                raise EditorError("过渡区缺少 polygons")
+            # 手动过渡区：先规范化坐标并过滤空多边形
+            polys = []
+            for poly in polys_raw:
+                if not isinstance(poly, list) or len(poly) < 3:
+                    continue
+                polys.append([_norm_point(p, w, h) for p in poly])
+            if not polys:
+                raise EditorError("过渡区至少要有一个有效多边形")
+            m = _rasterize_polygons(polys, w, h)
+            if not m.any():
+                continue
+            from_role = item.get("fromRole")
+            to_role = item.get("toRole")
+            if from_role not in FIELDS or to_role not in FIELDS or from_role == to_role:
+                from_role, to_role = _infer_role_pair(m, ids, labels, bindings, role_masks)
         pitch_default = _default_pitch(w, h)
-        out.append({
+        entry: dict[str, Any] = {
             "id": tid,
             "name": str(item.get("name") or f"过渡 {tid}")[:60],
             "enabled": bool(item.get("enabled", True)),
@@ -455,10 +525,21 @@ def _normalize_transitions(
             "pitch": int(round(_clampf(item.get("pitch"), 2.0, 512.0, float(pitch_default)))),
             "angle": round(_clampf(item.get("angle"), -360.0, 360.0, _DEFAULT_ANGLE), 2),
             "gradient": round(_clampf(item.get("gradient"), 0.1, 8.0, _DEFAULT_GRADIENT), 3),
-            **({"source": str(item["source"])[:30]} if item.get("source") else {}),
-            **({"fromRegion": str(item["fromRegion"]), "toRegion": str(item["toRegion"])}
-               if item.get("fromRegion") and item.get("toRegion") else {}),
-        })
+        }
+        if is_auto:
+            entry.update({
+                "source": "auto-boundary",
+                "fromRegion": from_region,
+                "toRegion": to_region,
+                "band": int(round(_clampf(item.get("band"), 2.0, 80.0, float(_default_band(w, h))))),
+            })
+        else:
+            if item.get("source"):
+                entry["source"] = str(item["source"])[:30]
+            if item.get("fromRegion") and item.get("toRegion"):
+                entry["fromRegion"] = str(item["fromRegion"])
+                entry["toRegion"] = str(item["toRegion"])
+        out.append(entry)
     return out
 
 
@@ -522,6 +603,9 @@ def _apply_transitions(
     role_masks: Mapping[str, np.ndarray],
     transitions: list[dict[str, Any]],
     palette: PcbPalette,
+    *,
+    labels: np.ndarray | None = None,
+    ids: list[str] | None = None,
 ) -> tuple[dict[str, np.ndarray], list[str]]:
     """在角色蒙版上应用波点过渡（原地复制后修改）。返回 (masks, warnings)。"""
     masks = {k: v.copy() for k, v in role_masks.items()}
@@ -537,12 +621,21 @@ def _apply_transitions(
         if not palette.enabled.get(a, True) or not palette.enabled.get(b, True):
             warnings.append(f"过渡 {tr['id']}：交接图层有一个已在色卡里取消勾选，已跳过")
             continue
-        m = _rasterize_polygons(tr["polygons"], w, h)
+        if (
+            tr.get("source") == "auto-boundary" and labels is not None and ids is not None
+            and tr.get("fromRegion") in ids and tr.get("toRegion") in ids
+        ):
+            i = ids.index(str(tr["fromRegion"]))
+            j = ids.index(str(tr["toRegion"]))
+            band = int(round(_clampf(tr.get("band"), 2.0, 80.0, float(_default_band(w, h)))))
+            m = _auto_band_mask(labels, i, j, band)
+        else:
+            m = _rasterize_polygons(tr.get("polygons") or [], w, h)
         if not m.any():
             continue
         # 判定「确实覆盖两个交接图层」：框内两层都必须有像素
         if not (m & masks[a]).any() or not (m & masks[b]).any():
-            warnings.append(f"过渡 {tr['id']}：框选范围内没有同时覆盖「{a}」和「{b}」两层，已跳过")
+            warnings.append(f"过渡 {tr['id']}：过渡区内没有同时覆盖「{a}」和「{b}」两层，已跳过")
             continue
         d_a = cv2.distanceTransform((~masks[a]).astype(np.uint8), cv2.DIST_L2, 5)
         d_b = cv2.distanceTransform((~masks[b]).astype(np.uint8), cv2.DIST_L2, 5)
@@ -611,6 +704,22 @@ def editor_snapshot(out_dir: Path, *, warnings: list[str] | None = None, metrics
     out_dir = Path(out_dir)
     state = ensure_editor(out_dir)
     meta = _read_json(out_dir / "_work" / "color_regions.json")
+    region_ids = [str(r["id"]) for r in (meta.get("regions") or [])]
+    # 旧版自动过渡把带孔洞的边界 contour 填成了整片多边形，角色也不会跟随绑定变化；
+    # 打开旧作品时按当前绑定 / 色区自动重算一次（revision 递增）。
+    cut_bindings = state.get("bindings") or {}
+    for tr in state.get("transitions") or []:
+        if (tr.get("source") == "auto-boundary" and tr.get("fromRegion") in region_ids
+                and tr.get("toRegion") in region_ids):
+            want_from = _visible_role(str(tr["fromRegion"]), cut_bindings)
+            want_to = _visible_role(str(tr["toRegion"]), cut_bindings)
+            if (tr.get("polygons") or "band" not in tr
+                    or tr.get("fromRole") != want_from or tr.get("toRole") != want_to):
+                return apply_editor(out_dir, {
+                    "bindings": cut_bindings,
+                    "strokes": state.get("strokes") or [],
+                    "transitions": state.get("transitions") or [],
+                })
     w, h = _image_size(out_dir)
     regions = [dict(r) for r in (meta.get("regions") or [])]
     labels = _read_label_png(_editor_dir(out_dir) / "labels.png", regions)
@@ -722,7 +831,7 @@ def apply_editor(
     transitions = _normalize_transitions(
         payload.get("transitions", state["transitions"]), ids, w, h, role_masks, labels, bindings
     )
-    final_masks, warnings = _apply_transitions(role_masks, transitions, palette)
+    final_masks, warnings = _apply_transitions(role_masks, transitions, palette, labels=labels, ids=ids)
 
     _write_label_png(_editor_dir(out_dir) / "labels.png", labels, regions)
     layer_dir = out_dir / "_work" / "layers"
@@ -769,20 +878,13 @@ def _next_transition_id(transitions: list[dict[str, Any]]) -> str:
     return f"t{i}"
 
 
-def _contours_to_polygons(mask: np.ndarray, epsilon: float) -> list[list[list[int]]]:
-    contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    polys: list[list[list[int]]] = []
-    for c in contours:
-        if cv2.contourArea(c) < 12:
-            continue
-        approx = cv2.approxPolyDP(c, epsilon, True).reshape(-1, 2)
-        if len(approx) >= 3:
-            polys.append([[int(x), int(y)] for x, y in approx])
-    return polys
-
-
 def suggest_transitions(out_dir: Path, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """按当前色区边界自动添加波点过渡带（结果仍可手改）。"""
+    """按当前色区边界自动添加少量「局部」波点过渡带（结果仍可手改）。
+
+    旧版会沿所有边界取 dilate 带再转 contour，既会把带圈住的内部填满，也会在复杂插画上
+    覆盖大半张图。现在不存 polygon，而是给 fromRegion/toRegion + band，每次从当前 labels
+    动态算真实细带蒙版，并过滤巨型边界网、限制总面积（见 ``_auto_band_mask``）。
+    """
     out_dir = Path(out_dir)
     payload = dict(payload or {})
     state = ensure_editor(out_dir)
@@ -792,14 +894,13 @@ def suggest_transitions(out_dir: Path, payload: Mapping[str, Any] | None = None)
     w, h = _image_size(out_dir)
     labels = _read_label_png(_editor_dir(out_dir) / "labels.png", regions)
     bindings = _normalize_bindings(state["bindings"], ids)
-    band = int(round(_clampf(payload.get("band"), 2.0, 80.0, max(3.0, min(w, h) * 0.012))))
+    band = int(round(_clampf(payload.get("band"), 2.0, 80.0, float(_default_band(w, h)))))
     limit = int(round(_clampf(payload.get("limit"), 1.0, 12.0, 6.0)))
     min_adj = max(8, int(min(w, h) * 0.01))
 
     existing = list(state["transitions"])
     seen_pairs = {(str(t.get("fromRegion")), str(t.get("toRegion"))) for t in existing
                   if t.get("fromRegion") and t.get("toRegion")}
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * band + 1, 2 * band + 1))
     candidates: list[tuple[int, int, int]] = []
     for i in range(len(ids)):
         a = labels == i
@@ -826,16 +927,11 @@ def suggest_transitions(out_dir: Path, payload: Mapping[str, Any] | None = None)
             candidates.append((adj, i, j))
     candidates.sort(reverse=True, key=lambda x: x[0])
     added: list[str] = []
-    for adj, i, j in candidates[:limit]:
-        a_u8 = (labels == i).astype(np.uint8)
-        b_u8 = (labels == j).astype(np.uint8)
-        da = cv2.dilate(a_u8, kernel).astype(bool)
-        db = cv2.dilate(b_u8, kernel).astype(bool)
-        band_mask = da & db
+    for _adj, i, j in candidates:
+        if len(added) >= limit:
+            break
+        band_mask = _auto_band_mask(labels, i, j, band)
         if int(band_mask.sum()) < 12:
-            continue
-        polys = _contours_to_polygons(band_mask, max(1.0, min(w, h) * 0.0015))
-        if not polys:
             continue
         ra, rb = _visible_role(ids[i], bindings), _visible_role(ids[j], bindings)
         if not ra or not rb or ra == rb:
@@ -850,7 +946,8 @@ def suggest_transitions(out_dir: Path, payload: Mapping[str, Any] | None = None)
             "fromRegion": ids[i],
             "toRegion": ids[j],
             "source": "auto-boundary",
-            "polygons": polys,
+            "polygons": [],
+            "band": band,
             "dotSize": _DEFAULT_DOTSIZE,
             "pitch": _default_pitch(w, h),
             "angle": _DEFAULT_ANGLE,
@@ -858,7 +955,7 @@ def suggest_transitions(out_dir: Path, payload: Mapping[str, Any] | None = None)
         })
         added.append(tid)
     if not added:
-        return editor_snapshot(out_dir, warnings=["没有找到新的相邻色区边界，未添加过渡区"])
+        return editor_snapshot(out_dir, warnings=["没有找到新的局部相邻色区边界，未添加过渡区（可改用矩形过渡区）"])
     result = apply_editor(out_dir, {
         "bindings": state["bindings"],
         "strokes": state["strokes"],

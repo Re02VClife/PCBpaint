@@ -11,7 +11,9 @@ from PIL import Image
 
 from pcb_paint.editor import (
     EditorError,
+    _auto_band_mask,
     _read_label_png,
+    _visible_role,
     apply_editor,
     editor_snapshot,
     suggest_transitions,
@@ -139,15 +141,14 @@ def test_suggest_transitions_and_grayscale_halftone(tmp_path: Path) -> None:
     assert res.get("suggested"), res.get("warnings")
     tr = res["transitions"][0]
     assert tr["fromRole"] != tr["toRole"]
-    assert tr["pitch"] > 0 and tr["polygons"]
+    assert tr["pitch"] > 0 and tr["polygons"] == []
+    labels_now = _read_label_png(out / "_work" / "editor" / "labels.png", res["regions"])
+    ids_now = [r["id"] for r in res["regions"]]
+    m = _auto_band_mask(labels_now, ids_now.index(tr["fromRegion"]), ids_now.index(tr["toRegion"]), tr["band"])
+    assert m.any()
+    assert int(m.sum()) <= int(labels_now.size * 0.05), "自动建议只能是局部过渡斑块，不能把整张图铺满"
     arr = np.asarray(Image.open(out / "00_转换图.png").convert("RGB"))
     # 过渡蒙版内应只有交接两层的颜色，两种都要出现（不是单色）
-    from PIL import ImageDraw
-    mask_im = Image.new("L", (snap["width"], snap["height"]), 0)
-    draw = ImageDraw.Draw(mask_im)
-    for poly in tr["polygons"]:
-        draw.polygon([tuple(p) for p in poly], fill=255)
-    m = np.asarray(mask_im) > 0
     visible = arr[m]
     colors = {f"#{int(r):02X}{int(g):02X}{int(b):02X}" for r, g, b in np.unique(visible, axis=0)}
     palette = snap["palette"]["colors"]
@@ -219,3 +220,51 @@ def test_switch_palette_recolors_without_touching_regions(tmp_path: Path) -> Non
             "bindings": res["bindings"], "strokes": res["strokes"], "transitions": res["transitions"],
             "palette": "no-such-palette",
         })
+
+
+def test_auto_transition_follows_current_bindings(tmp_path: Path) -> None:
+    out, snap = _fixture(tmp_path)
+    res = suggest_transitions(out, {"limit": 1})
+    tr = res["transitions"][0]
+    from_region, to_region = tr["fromRegion"], tr["toRegion"]
+    assert from_region and to_region
+    labels_now = _read_label_png(out / "_work" / "editor" / "labels.png", res["regions"])
+    ids_now = [r["id"] for r in res["regions"]]
+    m = _auto_band_mask(labels_now, ids_now.index(from_region), ids_now.index(to_region), tr["band"])
+    assert (m & (labels_now == ids_now.index(from_region))).any()
+    assert (m & (labels_now == ids_now.index(to_region))).any()
+
+    # 改了 c2 的绑定后，自动过渡的 toRole 必须跟到新角色，而不是继续用旧 fromRole 画满旧边界
+    bindings = {k: list(v) for k, v in res["bindings"].items()}
+    old_to = next(r for r in bindings[to_region])
+    new_to = next(r for r in FIELDS if r not in bindings[from_region] and r != old_to)
+    bindings[to_region] = [new_to]
+    res2 = apply_editor(out, {"bindings": bindings, "strokes": [], "transitions": res["transitions"]})
+    tr2 = res2["transitions"][0]
+    assert tr2["fromRole"] == _visible_role(from_region, bindings)
+    assert tr2["toRole"] == new_to
+    assert tr2["fromRole"] != tr2["toRole"]
+
+
+def test_legacy_auto_polygons_migrate_to_local_band(tmp_path: Path) -> None:
+    out, snap = _fixture(tmp_path)
+    res = suggest_transitions(out, {"limit": 1})
+    w, h = snap["width"], snap["height"]
+    state_path = out / "_work" / "editor" / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    tr = state["transitions"][0]
+    before_role = tr["fromRole"]
+    tr["fromRole"] = next(r for r in FIELDS if r != before_role and r != tr["toRole"])
+    tr["polygons"] = [[[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]]]  # 旧版填满孔洞的坏数据
+    tr.pop("band", None)
+    state_path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    rev_before = state["revision"]
+    migrated = editor_snapshot(out)
+    assert migrated["revision"] == rev_before + 1
+    m_tr = migrated["transitions"][0]
+    assert m_tr["polygons"] == [] and "band" in m_tr
+    assert m_tr["fromRole"] == before_role
+    labels_now = _read_label_png(out / "_work" / "editor" / "labels.png", migrated["regions"])
+    ids_now = [r["id"] for r in migrated["regions"]]
+    m = _auto_band_mask(labels_now, ids_now.index(m_tr["fromRegion"]), ids_now.index(m_tr["toRegion"]), m_tr["band"])
+    assert int(m.sum()) <= int(labels_now.size * 0.05)

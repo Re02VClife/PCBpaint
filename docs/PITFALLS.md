@@ -47,3 +47,9 @@
 16. **`pcb_paint` 提示词与文档逐字一致**：`docs/style-prompts/平涂风格.md` 的共性提示词代码块必须与
     `pcb_paint/palette.py` 的 `FREE_COLOR_PROMPT` 一致（`tests/test_pcb_paint.py` 锁住）；改默认提示词
     还要把 `JobService.PIPELINE_REVISION` 升一版，否则同参数会命中旧幂等键不真跑。
+17. **自动边界过渡不要用多边形填充环形带**：`cv2.findContours(..., RETR_EXTERNAL)` 丢掉内孔，再把 contour
+    填成 polygon 会把带圈住的整个内部涂满；自动建议也不该把所有相邻边界 dilate 后全用，复杂插画上能覆盖
+    约 57% 的画面（2026-12-21 用户实测成「糊成一坨」）。现在自动过渡只存 `fromRegion/toRegion/band`，
+    每次用 `_auto_band_mask` 取真实细带并限制局部连通域总面积；交接角色随当前 bindings 动态派生，
+    旧 state 会在 `editor_snapshot` 自动迁移。改这块先读 `docs/EDITOR.md`「波点过渡」并跑
+    `tests/test_editor.py`（含多对一 bindings / 旧 state 迁移用例）。

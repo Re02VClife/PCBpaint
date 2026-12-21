@@ -141,9 +141,13 @@ transitions / palette / coverage / fragments / color_regions / warnings`。
 - `strokes`：`tool` ∈ `leaf | round | erase`；`points` 是生成稿像素坐标（整数/有限数字，服务端 clamp 到画布）；
   `size` 是笔宽 px。柳叶笔只用首尾两个点，画两端尖中间胖的梭形；圆头笔用 polyline + 圆帽；erase 把
   该笔形状内的像素恢复为基线色区。每次 PUT 都从 `base_labels.png` 重放全部 strokes，所以撤销 = 去掉最后一笔。
-- `transitions`：`fromRole` / `toRole` 必须是两个不同的板层角色；手动框选没填时服务端会用框内面积最大的
-  两个生成色区各自可见角色补上。`polygons` 是多边形数组（像素坐标；可多个多边形）。`dotSize` 0.25–2.5、
+- `transitions`：手动过渡用 `polygons`（像素坐标，可多个多边形）定义区域，`fromRole` / `toRole` 必须是两个不同的
+  板层角色；手动框选没填时服务端会用框内面积最大的两个生成色区各自可见角色补上。`dotSize` 0.25–2.5、
   `pitch` 2–512px、`angle` 度数、`gradient` 0.1–8。`enabled:false` 可保留参数但暂不生效。
+- **自动过渡**：`source:"auto-boundary"` 的项用 `fromRegion` / `toRegion` + `band`（2–80，边界细带半宽 px）定义，
+  `polygons` 为空，由服务端每次按当前 `labels.png` 动态算真实栅格蒙版（只取少量局部连通斑块，总面积受限）；
+  它的 `fromRole` / `toRole` **跟随两侧生成色区在当前 bindings 中的可见角色**，客户端无需也不会固定这两个字段。
+  旧版带坏 `polygons` / 旧角色的自动过渡会在下一次 GET 或 PUT 时自动迁移并重渲一次（revision 递增）。
 - `palette`（可选）：PCB 色系 slug（来自 `GET /pcb/palettes`）。服务端在色号库里取对应色号并重渲，随后把
   `palette_snapshot`（slug/name/colors/enabled）写回 `_work/color_regions.json`；不改 `bindings / strokes /
   transitions` 与 `labels.png`。不传 `palette` 的普通编辑沿用当前快照；未知 slug 返回 400 `edit_failed`。
@@ -154,9 +158,11 @@ transitions / palette / coverage / fragments / color_regions / warnings`。
 
 ### `POST /pcb/edit/suggest`
 
-body `{outDir, band?, limit?}`。对当前色区图里相邻的色区对，按 `dilate(A,band) & dilate(B,band)` 生成
-过渡带多边形（`band` 默认≈短边 1.2%，`limit` 默认 6），追加为 `source:"auto-boundary"` 的过渡区后重渲。
-返回值同 GET 快照，并带 `suggested: [新过渡区 id...]`；没有新边界时通过 `warnings` 返回说明。
+body `{outDir, band?, limit?}`。对当前色区图里相邻的色区对，按 `dilate(A,band) & dilate(B,band)` 生成真实细带，
+再**只挑少量局部连通斑块**（过滤连成整片的边界网；默认 `band`≈短边 0.8%，`limit` 默认 6，总面积约 ≤3.5%），
+追加为 `source:"auto-boundary"` 的过渡区后重渲。新项不存 `polygons`，带 `fromRegion` / `toRegion` / `band`；
+`fromRole` / `toRole` 由当前绑定实时派生，改绑定后自动跟随。返回值同 GET 快照，并带
+`suggested: [新过渡区 id...]`；没有新的局部边界时通过 `warnings` 返回说明（可改用矩形过渡区）。
 
 ### 波点过渡算法（`pcb_paint/editor.py::_apply_transitions`）
 

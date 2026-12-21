@@ -28,6 +28,11 @@
 - 角色蒙版 = 绑到该角色的所有色区标签并集。`color_regions.bindings` + `editor:true` 表示已进入编辑模式；
   `ColorMapEditor` 看到 `bindings` 自动收起。`mapping` 保留旧 1:1 记录只为兼容；`remap_one` 看到
   `_work/editor/state.json` 会拒绝再走旧映射。UI「恢复自动匹配的一对一绑定」用 `snapshot.defaultBindings`。
+- UI 是两列节点图：`[data-pcb-source-node="c1"]` 在左，`[data-pcb-role-node="silk"]` 在右，端口是
+  `[data-pcb-port="from:c1"]` / `[data-pcb-port="to:silk"]`，已连接线是 `[data-pcb-wire="c1:silk"]`
+  （`<path>` 的透明宽 hit stroke 可点，点击走 `toggleBinding` 断开；从源端口 pointerdown 拖到角色节点
+  走 `connectBinding` 新增）。SVG 线用 `wireGeometry` 测量端口坐标画贝塞尔；网格层
+  `pointer-events:none`，只有节点和端口 `auto`，别让整层挡住线。
 
 ## 笔画
 
@@ -37,7 +42,7 @@
 
 ## 波点过渡
 
-`transitions[] = {id, name, enabled, fromRole, toRole, polygons:[[[x,y],...]], dotSize, pitch, angle, gradient, source?, fromRegion?, toRegion?}`。
+`transitions[] = {id, name, enabled, fromRole, toRole, polygons:[[[x,y],...]], dotSize, pitch, angle, gradient, source?, fromRegion?, toRegion?, band?}`。
 
 1. 对当前两个角色蒙版算 `cv2.distanceTransform`，`s = dA - dB`；在 mask 内按 1%/99% 分位归一化成 `t`。
    再 `tc = clip((t - 0.5) * gradient + 0.5)`。
@@ -47,9 +52,16 @@
    `field = (cos2πu + cos2πv + 2)/4`；`field < cov` 为墨点。mask 内先清空所有角色，再把墨点写入
    深色角色、其余写入浅色角色。
 4. 角色停用、或框内没有同时覆盖两层 ⇒ 跳过该过渡区并写入 `warnings`。
-5. `suggest_transitions` 按相邻生成色区边界 `dilate(A,k) & dilate(B,k)` 生成多边形（默认半宽≈短边 1.2%，
-   最多 6 组，跳过已建议 pair）。手动矩形没有 from/to 时，`_infer_role_pair` 取框内面积最大的两个
-   生成色区各自的可见主角色（不是 role_mask 计数，避免一对多把同色区两个角色误当两个交接层）。
+5. `suggest_transitions` 不再存多边形。`source:"auto-boundary"` 的过渡只存 `fromRegion` / `toRegion` +
+   `band`（半宽 px，默认 `max(3, round(short_side * 0.008))`），`_apply_transitions` 每次从当前 labels 调
+   `_auto_band_mask` 算**真实栅格细带**。该函数对 `dilate(A,k) & dilate(B,k)` 的连通域只留面积
+   ≥0.015% 的小斑块，总面积约 ≤3.5%（若只有一个略大的紧凑连通域，可放宽到 ≤5%）；**不要再用
+   `findContours(RETR_EXTERNAL)` + 多边形填充**——带孔洞的环形带会被填满整个内部，曾把 69.6% 的画面变成网点。
+   默认最多 6 组，跳过已建议 pair；没有新局部边界时不添加并写 warning。
+6. 自动过渡的 `fromRole` / `toRole` 不是用户固定值：`_normalize_transitions` 每次按当前
+   `bindings` + `fromRegion/toRegion` 的 `_visible_role` 重算（同一个区绑多角色时按 `_PAINT_ORDER` 取可见者）。
+   旧版带 `polygons` 或旧角色的 automatic state 由 `editor_snapshot` 检测并自动 `apply_editor` 迁移一次
+   （revision +1）。`band` 在上限内可调；手动矩形才用 `polygons`、`fromRole/toRole` 与 `_infer_role_pair`。
 
 ## 视图与 PCB 色系
 

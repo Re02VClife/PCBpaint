@@ -2,7 +2,7 @@
 
 > 给后续接手的 agent / 维护者。这里只留**每次动手都要知道**的红线、验收入口和交付步骤；
 > 长内容已分流到其他文档，地址见 §8。
-> 事实快照：**2026-12-21**（V1.3.2 / 528 个测试 / 色号库 revision 5 / 11 套 / 碎片只提示）。
+> 事实快照：**2026-12-21**（V1.3.2 / 530 个测试 / 色号库 revision 5 / 11 套 / 碎片只提示）。
 
 ## 1. 一句话与四层职责
 
@@ -23,7 +23,7 @@
 
 ```powershell
 .\.venv\Scripts\python.exe -m pcb_art doctor          # 配置 / ComfyUI / EDA 三块状态
-.\.venv\Scripts\python.exe -m pytest                  # 期望 527 passed, 1 skipped（合计 528）
+.\.venv\Scripts\python.exe -m pytest                  # 期望 529 passed, 1 skipped（合计 530）
 .\.venv\Scripts\python.exe -m pcb_paint palettes list # 期望 12 行（见 docs/PITFALLS.md 第 3 条）
 ```
 
@@ -102,7 +102,7 @@
 
 | 改了什么 | 必须跑 / 看什么 |
 |---|---|
-| Python 任意模块 | `pytest`（527 passed, 1 skipped）、`compileall -q pcb_art pcb_paint` |
+| Python 任意模块 | `pytest`（529 passed, 1 skipped）、`compileall -q pcb_art pcb_paint` |
 | `state.py` / 审批 | `pytest tests/test_state.py`，并手工确认旧审批会失效 |
 | 分层 / 输出 | `pcb_paint one` 一张，5 PNG 尺寸 = 原图、分层 RGBA、转换图 RGB；相关 `tests/test_*` |
 | UI（client.js） | 右侧栏四 tab 截图；深色主题对比度；1024 视口 tab 不折行；`node --check dsh-plugin/client.js` |
@@ -121,7 +121,7 @@ push 必须走 Clash 代理 `127.0.0.1:7897`。
 
 ```powershell
 .\.venv\Scripts\python.exe -m compileall -q pcb_art pcb_paint
-.\.venv\Scripts\python.exe -m pytest                         # 527 passed, 1 skipped
+.\.venv\Scripts\python.exe -m pytest                         # 529 passed, 1 skipped
 node --check dsh-plugin/client.js                            # 动了插件必跑
 git add <逐个列出改动文件>                                    # 不要 git add -A
 git commit -m "feat: 改了什么 + 为什么"

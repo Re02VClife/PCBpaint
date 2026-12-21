@@ -62,6 +62,12 @@ function normalizePalette(item) {
     if (colors[field] === undefined) throw new Error(`色系 ${slug} 缺少 ${field}`)
     normalized[field] = cleanHex(colors[field])
   }
+  const rawEnabled = item.enabled && typeof item.enabled === 'object' && !Array.isArray(item.enabled)
+    ? item.enabled
+    : {}
+  const enabled = {}
+  for (const field of FIELDS) enabled[field] = rawEnabled[field] === undefined ? true : Boolean(rawEnabled[field])
+  if (!FIELDS.some((field) => enabled[field])) throw new Error(`色系 ${slug} 至少要保留一种启用颜色`)
   return {
     slug,
     name: String(item.name ?? item.label ?? slug),
@@ -69,6 +75,7 @@ function normalizePalette(item) {
     source: String(item.source ?? 'card'),
     note: String(item.note ?? ''),
     colors: normalized,
+    enabled,
   }
 }
 
@@ -150,6 +157,18 @@ export class PaletteService {
       ? { ...p, colors: { ...p.colors, [field]: cleanHex(value) } }
       : p))
     if (!palettes.some((p) => p.slug === slug)) throw new Error(`色系不存在：${slug}`)
+    return this._save(palettes, expectedRevision)
+  }
+
+  /** 勾选 / 取消一个色号（默认全选）。至少保留一种启用颜色，全关会被拒绝。 */
+  async setEnabled({ slug, field, enabled, expectedRevision }) {
+    if (!FIELDS.includes(field)) throw new Error(`未知颜色字段：${field}`)
+    const current = await this.read()
+    const target = current.palettes.find((p) => p.slug === slug)
+    if (!target) throw new Error(`色系不存在：${slug}`)
+    const nextEnabled = { ...target.enabled, [field]: Boolean(enabled) }
+    if (!FIELDS.some((name) => nextEnabled[name])) throw new Error('至少要保留一种启用颜色')
+    const palettes = current.palettes.map((p) => (p.slug === slug ? { ...p, enabled: nextEnabled } : p))
     return this._save(palettes, expectedRevision)
   }
 

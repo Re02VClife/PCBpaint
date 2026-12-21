@@ -14,7 +14,7 @@
 |---|---|---|
 | GET | `/pcb/health` | 服务 / 色号库 revision / ComfyUI / token |
 | GET | `/pcb/palettes` | 色号库快照 |
-| PUT | `/pcb/palettes` | `{slug, field, value, expectedRevision}` 或 `{palettes, expectedRevision}` |
+| PUT | `/pcb/palettes` | `{slug, field, value, expectedRevision}` 改色号；`{slug, field, enabled, expectedRevision}` 勾选 / 取消颜色；`{palettes, expectedRevision}` 整体替换 |
 | GET | `/pcb/prompt?palette=blue` | 默认提示词（自由五色；内容与 palette 无关，参数只为兼容旧客户端） |
 | GET | `/pcb/prompts` | 提示词库快照 `{revision, updatedAt, prompts}` |
 | PUT | `/pcb/prompts` | `{prompts, expectedRevision}` 整体替换 |
@@ -51,6 +51,25 @@
   "force": false            // 忽略幂等键
 }
 ```
+
+## 色卡勾选框（`enabled`）
+
+`GET /pcb/palettes` 的每个 palette 都带 5 个布尔位（默认全 `true`）：
+
+```json
+{ "slug": "blue", "colors": { "substrate": "#AEAE67", "...": "..." },
+  "enabled": { "substrate": true, "copper": true, "copper_mask": true, "mask": true, "silk": true } }
+```
+
+- 切换：`PUT /pcb/palettes` body `{ "slug": "blue", "field": "substrate", "enabled": false, "expectedRevision": 5 }`。
+  成功后 `revision +1`；五个角色全部取消会被拒绝（至少保留一种颜色）。旧的色号库 JSON 没有 `enabled` 字段时按全选处理。
+- 效果（`render_outputs`）：全选时与旧逻辑完全一致；有任一项被取消时，**新生成 / 重渲**的 `00_转换图.png`
+  不再绘制该颜色——按「底色 → 基材 → 铺铜阻焊 → 露铜 → 丝印」的绘制顺序跳过该层，原区域露出下层颜色
+  （例如取消基材：5 色变 4 色，基材区域露出阻焊底色）；底色 `mask` 被取消时回落到 Lab 最近的启用色。
+  被取消颜色对应的分层 PNG 变全透明，图里不会残留该色。提示词不变（仍只限制 5 色，色号由模型自选）。
+- 新生成结果的 `color_regions.disabled_roles` 记录当时的停用角色（如 `["substrate"]`），供「五色 → 板层」标注；
+  `color_regions.mapping` 仍是 5 个色区到 5 个角色的完整映射，不受勾选影响。
+- 任务幂等键包含色号库文件内容的哈希：改了勾选 / 色号后，同一请求不会命中旧色卡的已完成任务，会新开一个任务。
 
 ## 五色识别与 `POST /pcb/remap`
 

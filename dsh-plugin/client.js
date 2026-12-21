@@ -650,7 +650,7 @@ window.__ModuleLoader__.load({
       })
     }
 
-    function PaletteCard({ palette, onColorChange, onDelete, onCopy, copied }) {
+    function PaletteCard({ palette, onColorChange, onEnabledChange, onDelete, onCopy, copied }) {
       const sampled = palette.source === 'card'
       return h('div', {
         style: {
@@ -677,7 +677,16 @@ window.__ModuleLoader__.load({
         h('div', { key: 'rows', style: C.col }, LAYER_META.map((layer) => {
           const hex = String(palette.colors[layer.key] || '#000000').toUpperCase()
           const copyKey = `${palette.slug}-${layer.key}`
-          return h('div', { key: layer.key, style: C.layerRow }, [
+          const enabled = palette.enabled ? palette.enabled[layer.key] !== false : true
+          return h('div', { key: layer.key, style: { ...C.layerRow, opacity: enabled ? 1 : 0.55 } }, [
+            h('input', {
+              key: 'chk', type: 'checkbox', checked: enabled,
+              'data-pcb-color-enabled': `${palette.slug}:${layer.key}`,
+              'aria-label': `${palette.name} ${layer.label} ${enabled ? '已启用' : '已取消'}`,
+              title: enabled ? `取消勾选后，成品图不再显示「${layer.label}」色` : `重新勾选让成品图使用「${layer.label}」色`,
+              style: { width: 13, height: 13, margin: 0, flex: 'none', accentColor: 'var(--dsw-alias-brand-primary)', cursor: 'pointer' },
+              onChange: (e) => onEnabledChange(palette.slug, layer.key, e.target.checked),
+            }),
             h('label', { key: 'sw', style: { ...C.swatch, background: hex }, title: `点击调整「${layer.label}」（立即生效）` }, [
               h('input', {
                 key: 'i', type: 'color', value: hex,
@@ -758,7 +767,7 @@ window.__ModuleLoader__.load({
     // ------------------------------------------------------------------
     // 色号库
     // ------------------------------------------------------------------
-    function PalettePane({ snapshot, onColorChange, onDelete, onCopy, copied, onAdd, versionText, busy }) {
+    function PalettePane({ snapshot, onColorChange, onEnabledChange, onDelete, onCopy, copied, onAdd, versionText, busy }) {
       // Hooks 必须在条件返回之前无条件调用
       const [adding, setAdding] = useState(false)
       const [draftName, setDraftName] = useState('')
@@ -814,13 +823,15 @@ window.__ModuleLoader__.load({
             h(Icon, { key: 'i', name: 'alert', size: 12, style: { marginTop: 1 } }),
             h('span', { key: 't' }, '基准色号为实物样板分光取样，受阻焊批次、覆铜厚度与屏幕校准影响存在色差；改色后立即生效并保存。'),
           ]),
+          h('div', { key: 'enable-hint', style: { ...C.muted, fontSize: 9.5, lineHeight: 1.55 } },
+            '每个色号前的勾选框控制该颜色是否出现在成品图里：默认全选；取消后该颜色不再绘制，原区域会露出下层颜色（例如取消「基材」→ 5 色成品变 4 色）；至少要保留一种颜色。'),
         ]),
         h('div', { key: 'sec1', style: { ...C.muted, display: 'flex', alignItems: 'center', gap: 5 } }, [
           h('span', { key: 'bar', style: { width: 3, height: 12, borderRadius: 2, background: TONE.success } }),
           h('span', { key: 't', style: { fontWeight: 700, color: text } }, '实物取样色卡'),
           h('span', { key: 'c', style: C.badge }, `${sampled.length} 套`),
         ]),
-        h('div', { key: 'grid-sampled', style: C.cardGrid }, sampled.map((p) => h(PaletteCard, { key: p.slug, palette: p, onColorChange, onDelete, onCopy, copied }))),
+        h('div', { key: 'grid-sampled', style: C.cardGrid }, sampled.map((p) => h(PaletteCard, { key: p.slug, palette: p, onColorChange, onEnabledChange, onDelete, onCopy, copied }))),
         h('div', { key: 'sec2', style: { ...C.muted, display: 'flex', alignItems: 'center', gap: 5, marginTop: 2 } }, [
           h('span', { key: 'bar', style: { width: 3, height: 12, borderRadius: 2, background: '#8B5CF6' } }),
           h('span', { key: 't', style: { fontWeight: 700, color: text } }, '自拟色系'),
@@ -831,7 +842,7 @@ window.__ModuleLoader__.load({
               h(Icon, { key: 'i', name: 'sparkles', size: 20, style: { color: '#8B5CF6' } }),
               h('div', { key: 't', style: { ...C.muted, textAlign: 'center' } }, '暂无自拟色系。点「新增」基于现有色卡创建。'),
             ])
-          : h('div', { key: 'grid-custom', style: C.cardGrid }, custom.map((p) => h(PaletteCard, { key: p.slug, palette: p, onColorChange, onDelete, onCopy, copied }))),
+          : h('div', { key: 'grid-custom', style: C.cardGrid }, custom.map((p) => h(PaletteCard, { key: p.slug, palette: p, onColorChange, onEnabledChange, onDelete, onCopy, copied }))),
       ])
     }
 
@@ -1387,6 +1398,8 @@ window.__ModuleLoader__.load({
       const [draft, setDraft] = useState(null)
       if (!info || regions.length !== 5) return null
       const mapping = draft ?? info.mapping ?? {}
+      const disabledRoles = Array.isArray(info.disabled_roles) ? info.disabled_roles : []
+      const roleName = (key) => (LAYER_META.find((l) => l.key === key) || {}).label || key
       const change = async (regionId, role) => {
         if (busy || !role) return
         const next = { ...mapping }
@@ -1433,10 +1446,13 @@ window.__ModuleLoader__.load({
               value: mapping[r.id] ?? '',
               disabled: busy,
               onChange: (e) => { void change(r.id, e.target.value) },
-            }, LAYER_META.map((l) => h('option', { key: l.key, value: l.key }, l.label))),
+            }, LAYER_META.map((l) => h('option', { key: l.key, value: l.key },
+              l.label + (disabledRoles.includes(l.key) ? '（色卡未勾选）' : '')))),
           ])),
           h('div', { key: 'hint', style: { ...C.muted, fontSize: 9, lineHeight: 1.5 } },
             '选到已被占用的板层会自动与那个色区对调；改完立即重渲成品，不重新生图。'),
+          disabledRoles.length ? h('div', { key: 'off', style: { fontSize: 9, color: TONE.warn, lineHeight: 1.5 } },
+            `色卡里已取消勾选：${disabledRoles.map(roleName).join('、')}。成品不会绘制这些颜色，对应色区会露出下层颜色。`) : null,
         ]) : null,
       ])
     }
@@ -1984,6 +2000,44 @@ window.__ModuleLoader__.load({
         }
       }, [palettes, refreshPalettes, showAlert])
 
+      // 色号勾选框：默认全选；取消后新生成 / 重渲的成品不再绘制该颜色。
+      const toggleColorEnabled = useCallback(async (slug, field, enabled) => {
+        if (!palettes) return
+        const target = palettes.palettes.find((p) => p.slug === slug)
+        if (!target) return
+        const layer = LAYER_META.find((l) => l.key === field)
+        const label = layer ? layer.label : field
+        const nextMap = { ...(target.enabled || {}), [field]: Boolean(enabled) }
+        if (!LAYER_META.some((l) => nextMap[l.key] !== false)) {
+          showAlert('warning', '至少要保留一种颜色', '五个色号全部取消勾选后将无法生成成品。')
+          return
+        }
+        setPaletteBusy(true)
+        try {
+          const next = await api.put('pcb/palettes', {
+            slug, field, enabled: Boolean(enabled), expectedRevision: palettes.revision,
+          })
+          setPalettes(next)
+          const time = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+          setVersionText(`${enabled ? '已启用' : '已取消'}「${label}」 · ${time}`)
+          showAlert(enabled ? 'success' : 'info',
+            enabled ? `已启用「${label}」` : `已取消「${label}」`,
+            enabled
+              ? `${target.name} · 之后的成品图会重新使用这个颜色。`
+              : `${target.name} · 之后的成品图不再显示这个颜色，原色区会露出下层颜色。`,
+            3000)
+        } catch (error) {
+          if (error.code === 'revision_conflict') {
+            showAlert('error', '保存冲突（409）', '色号库在别处被改过，已重新加载，请再改一次。')
+            await refreshPalettes()
+          } else {
+            showAlert('error', '保存失败', error.message)
+          }
+        } finally {
+          setPaletteBusy(false)
+        }
+      }, [palettes, refreshPalettes, showAlert])
+
       /**
        * 新增自拟色系。名称由 PalettePane 的内联输入框传进来 ——
        * 这里刻意不用 window.prompt：Electron 渲染进程里 prompt() 不弹窗、直接返回 null，
@@ -1998,9 +2052,10 @@ window.__ModuleLoader__.load({
         }
         const base = palettes.palettes[0]
         const slug = `custom-${Date.now().toString(36)}`
+        const allEnabled = LAYER_META.reduce((acc, layer) => { acc[layer.key] = true; return acc }, {})
         try {
           const next = await api.put('pcb/palettes', {
-            palettes: [...palettes.palettes, { ...base, slug, name, source: 'custom', description: '自拟色系' }],
+            palettes: [...palettes.palettes, { ...base, slug, name, source: 'custom', description: '自拟色系', enabled: allEnabled }],
             expectedRevision: palettes.revision,
           })
           setPalettes(next)
@@ -2192,7 +2247,7 @@ window.__ModuleLoader__.load({
           ])
         })),
         pane === 'palettes' ? h(PalettePane, {
-          key: 'p', snapshot: palettes, onColorChange: changeColor, onDelete: deletePalette,
+          key: 'p', snapshot: palettes, onColorChange: changeColor, onEnabledChange: toggleColorEnabled, onDelete: deletePalette,
           onCopy: copyText, copied, onAdd: addPalette, versionText, busy: paletteBusy,
         }) : null,
         pane === 'params' ? h(ParamsPane, {

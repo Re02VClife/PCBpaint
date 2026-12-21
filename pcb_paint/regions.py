@@ -237,15 +237,23 @@ def build_color_meta(
 
 
 def color_regions_payload(
-    regions: list[dict[str, Any]], mapping: Mapping[str, Any], auto: bool
+    regions: list[dict[str, Any]],
+    mapping: Mapping[str, Any],
+    auto: bool,
+    *,
+    enabled: Mapping[str, bool] | None = None,
 ) -> dict[str, Any]:
     """给 results.json / 任务事件 / 前端用的轻量五色信息（不带色号快照）。"""
     norm = validate_mapping(mapping, [str(r["id"]) for r in regions])
-    return {
+    payload: dict[str, Any] = {
         "regions": [dict(r) for r in regions],
         "mapping": norm,
         "auto": bool(auto),
     }
+    if enabled is not None:
+        # 色卡勾选状态快照：前端据此标注「色卡未勾选」的角色；不影响 mapping 本身。
+        payload["disabled_roles"] = [name for name in FIELDS if not enabled.get(name, True)]
+    return payload
 
 
 __all__ = [

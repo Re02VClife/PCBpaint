@@ -102,9 +102,24 @@ export class JobService {
     }
   }
 
-  _key(request) {
+  _key(request, paletteStamp = '') {
     const { force: _force, ...rest } = request
-    return hash({ ...rest, palettePath: this.config.palettePath, pipeline: PIPELINE_REVISION })
+    return hash({
+      ...rest,
+      palettePath: this.config.palettePath,
+      // 勾选框 / 色号改动后必须重新生成；只带路径会让相同请求命中旧色卡的已完成任务
+      paletteStamp,
+      pipeline: PIPELINE_REVISION,
+    })
+  }
+
+  async _paletteStamp() {
+    try {
+      const raw = await readFile(this.config.palettePath, 'utf8')
+      return createHash('sha256').update(raw).digest('hex').slice(0, 16)
+    } catch {
+      return ''
+    }
   }
 
   _persist(job) {
@@ -139,7 +154,7 @@ export class JobService {
   /** 创建（或命中幂等键返回已有）任务并排队。 */
   async create(rawRequest) {
     const request = this._normalize(rawRequest)
-    const key = this._key(request)
+    const key = this._key(request, await this._paletteStamp())
     // force=true 时跳过幂等查重，强制创建新任务
     const existing = request.force ? undefined : await this.findByIdempotency(key)
     if (existing) {

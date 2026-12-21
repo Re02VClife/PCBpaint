@@ -62,10 +62,14 @@ class PcbPalette:
     hint: str = ""
     source: str = "card"  # card=实物色卡；estimated=自拟近似
     note: str = ""
+    #: 每个色号是否在成品图中启用（默认全选）。取消后 render_outputs 不绘制该颜色。
+    enabled: dict[str, bool] = field(default_factory=lambda: {name: True for name in FIELDS})
 
     def __post_init__(self) -> None:
         for name in FIELDS:
             setattr(self, name, _clean_hex(getattr(self, name)))
+        raw_enabled = self.enabled if isinstance(self.enabled, dict) else {}
+        self.enabled = {name: bool(raw_enabled.get(name, True)) for name in FIELDS}
 
     def color(self, name: str) -> str:
         if name not in FIELDS:
@@ -77,6 +81,15 @@ class PcbPalette:
         data["colors"][name] = _clean_hex(value)
         return PcbPalette.from_dict(self.slug, data)
 
+    def with_enabled(self, name: str, enabled: bool) -> "PcbPalette":
+        if name not in FIELDS:
+            raise KeyError(f"未知颜色 {name!r}，可选：{', '.join(FIELDS)}")
+        data = self.to_dict()
+        data["enabled"][name] = bool(enabled)
+        if not any(data["enabled"].values()):
+            raise ValueError("至少要保留一种启用颜色")
+        return PcbPalette.from_dict(self.slug, data)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.label,
@@ -84,6 +97,7 @@ class PcbPalette:
             "source": self.source,
             "note": self.note,
             "colors": {name: getattr(self, name) for name in FIELDS},
+            "enabled": {name: bool(self.enabled.get(name, True)) for name in FIELDS},
         }
 
     @classmethod
@@ -103,6 +117,7 @@ class PcbPalette:
             hint=str(data.get("description") or data.get("hint") or ""),
             source=str(data.get("source") or "card"),
             note=str(data.get("note") or ""),
+            enabled=data.get("enabled") or {},
         )
 
     # ---- 供 pipeline 使用 -------------------------------------------------
@@ -389,6 +404,18 @@ class PaletteLibrary:
         if field_name not in FIELDS:
             raise KeyError(f"未知颜色字段 {field_name!r}，可选：{', '.join(FIELDS)}")
         updated = palette.with_color(field_name, value)
+        self.palettes[updated.slug] = updated
+        self.save(expected_revision=expected_revision)
+        return updated
+
+    def set_enabled(
+        self, name: str, field_name: str, enabled: bool, *, expected_revision: int | None = None
+    ) -> PcbPalette:
+        """勾选 / 取消某个色号。至少保留一种启用颜色，五个全关直接拒绝。"""
+        palette = self.get(name)
+        if field_name not in FIELDS:
+            raise KeyError(f"未知颜色字段 {field_name!r}，可选：{', '.join(FIELDS)}")
+        updated = palette.with_enabled(field_name, enabled)
         self.palettes[updated.slug] = updated
         self.save(expected_revision=expected_revision)
         return updated

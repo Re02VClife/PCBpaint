@@ -27,7 +27,7 @@ from pcb_art.config import Config, load_config
 from pcb_art.log import NullLogger
 from pcb_art.pipeline import PipelineOptions, generate_layers
 
-from .palette import PcbPalette
+from .palette import FIELDS, PcbPalette
 from .regions import (
     auto_assign,
     build_color_meta,
@@ -162,12 +162,95 @@ def write_layer(
     Image.fromarray(arr, "RGBA").save(dest, optimize=True)
 
 
+def _normalized_enabled(palette: PcbPalette) -> dict[str, bool]:
+    raw = getattr(palette, "enabled", None) or {}
+    return {name: bool(raw.get(name, True)) for name in FIELDS}
+
+
+def _nearest_enabled_role(palette: PcbPalette, enabled: dict[str, bool], role: str) -> str:
+    """取色号库中与 role 颜色 Lab 距离最近的启用色（mask 被取消时的底色回退）。"""
+    from pcb_art.color_quantize import srgb_to_lab
+
+    def lab_of(name: str) -> np.ndarray:
+        rgb = np.array(hex_rgb(palette.color(name)), dtype=np.uint8).reshape(1, 1, 3)
+        return srgb_to_lab(rgb).reshape(3)
+
+    target = lab_of(role)
+    candidates = [
+        (float(np.linalg.norm(lab_of(name) - target)), FIELDS.index(name), name)
+        for name in FIELDS
+        if enabled[name]
+    ]
+    return min(candidates)[2]
+
+
 def render_outputs(layer_dir: Path, palette: PcbPalette, out_dir: Path) -> dict[str, Any]:
-    """把 pipeline 的视觉层蒙版按色号渲染成 5 张成品 PNG。"""
+    """把 pipeline 的视觉层蒙版按色号渲染成 5 张成品 PNG。
+
+    色号卡勾选框（``palette.enabled``）默认全开，此时与旧行为完全一致。
+    只要有一个色号被取消勾选，就按绘制顺序跳过该颜色：原本会被这个颜色盖住
+    的区域露出下层颜色（基材 → 底色 / 铜；露铜 → 铺铜阻焊；丝印 → 下层），
+    不额外生成过渡色；如果连底色 ``mask`` 也取消，则底色区域回落到 Lab
+    距离最近的启用色。无论怎么取消，最终图里都不会再出现被取消的颜色。
+    """
     masks = {k: _alpha(layer_dir / v) for k, v in FILES.items()}
     h, w = masks["silk"].shape
     copper = masks["copper"] | masks["gold"]
     colors = palette.render_map()
+    enabled = _normalized_enabled(palette)
+    if not any(enabled.values()):
+        raise ValueError("至少要保留一种启用颜色")
+
+    if not all(enabled.values()):
+        idx = {name: i for i, name in enumerate(FIELDS)}
+        base_role = "mask" if enabled["mask"] else _nearest_enabled_role(palette, enabled, "mask")
+        labels = np.full((h, w), idx[base_role], dtype=np.int8)
+        # 顺序与旧绘制顺序一致：底色 → 基材 → 铺铜阻焊（整块铜）→ 露铜 → 丝印。
+        # 取消某一色时直接跳过该次覆盖，于是露出下面一层；mask 被取消时底色
+        # 一开始就换成了最近启用色，不会出现空白像素。
+        if enabled["substrate"]:
+            labels[masks["substrate"]] = idx["substrate"]
+        if enabled["copper_mask"]:
+            labels[copper] = idx["copper_mask"]
+        if enabled["copper"]:
+            labels[masks["gold"]] = idx["copper"]
+        if enabled["silk"]:
+            labels[masks["silk"]] = idx["silk"]
+        canvas = np.zeros((h, w, 3), dtype=np.uint8)
+        for i, name in enumerate(FIELDS):
+            if enabled[name]:
+                canvas[labels == i] = hex_rgb(palette.color(name))
+        Image.fromarray(canvas, "RGB").save(out_dir / "00_转换图.png", optimize=True)
+
+        silk_mask = labels == idx["silk"]
+        gold_mask = labels == idx["copper"]
+        substrate_mask = labels == idx["substrate"]
+        copper_mask = labels == idx["copper_mask"]
+        all_copper = copper_mask | gold_mask
+        write_layer(silk_mask, palette.silk, out_dir / "01_分层_丝印.png")
+        if enabled["copper_mask"]:
+            write_layer(all_copper, palette.copper_mask, out_dir / "02_分层_铜.png")
+        else:
+            write_layer(np.zeros_like(all_copper), palette.copper_mask, out_dir / "02_分层_铜.png")
+        write_layer(gold_mask, palette.copper, out_dir / "03_分层_露铜.png")
+        write_layer(substrate_mask, palette.substrate, out_dir / "04_分层_基材.png")
+        coverage = {
+            "base": round(float((labels == idx["mask"]).mean()), 4) if enabled["mask"] else 0.0,
+            "copper_mask": round(float(copper_mask.mean()), 4),
+            "copper": round(float(gold_mask.mean()), 4),
+            "silk": round(float(silk_mask.mean()), 4),
+            "substrate": round(float(substrate_mask.mean()), 4),
+        }
+        return {
+            "canvas": [w, h],
+            "coverage": coverage,
+            "fragments": {
+                "silk": _fragments(silk_mask),
+                "copper": _fragments(all_copper),
+                "gold": _fragments(gold_mask),
+                "substrate": _fragments(substrate_mask),
+            },
+        }
 
     canvas = np.zeros((h, w, 3), dtype=np.uint8)
     canvas[:, :] = hex_rgb(colors["base"])
@@ -364,7 +447,7 @@ def run_one(
         result.canvas = metrics["canvas"]
         result.coverage = metrics["coverage"]
         result.fragments = metrics["fragments"]
-        result.color_regions = color_regions_payload(regions, mapping, auto)
+        result.color_regions = color_regions_payload(regions, mapping, auto, enabled=palette.enabled)
         # 碎片只提示、不管制：超过提示线记一笔，`ok` 仍然是 True。
         # 原则是还原原图优先——exact 语义下块数多只是细节多的代价。
         notice_limit = int(cfg.validation.max_fragments)
@@ -492,7 +575,7 @@ def remap_one(
     fragment_notice = {
         key: count for key, count in metrics["fragments"].items() if count > notice_limit
     }
-    payload = color_regions_payload(regions, norm, False)
+    payload = color_regions_payload(regions, norm, False, enabled=palette.enabled)
     meta["mapping"] = norm
     meta["auto"] = False
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")

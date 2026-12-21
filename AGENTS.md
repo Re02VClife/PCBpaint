@@ -2,7 +2,7 @@
 
 > 给后续接手的 agent / 维护者。只写「改代码前必须知道的事实」和「改完怎么验」，
 > 用户文档看 `README.md`，接口契约看 `docs/CONTRACT.md`。
-> 事实快照：**2026-12-21**（V1.3.2 / 515 个测试 / 色号库 revision 5 / 11 套 / 碎片只提示）。
+> 事实快照：**2026-12-21**（V1.3.2 / 520 个测试 / 色号库 revision 5 / 11 套 / 碎片只提示）。
 
 ---
 
@@ -26,14 +26,14 @@
 
 ```powershell
 .\.venv\Scripts\python.exe -m pcb_art doctor          # 配置 / ComfyUI / EDA 三块状态
-.\.venv\Scripts\python.exe -m pytest                  # 期望 514 passed, 1 skipped（合计 515）
+.\.venv\Scripts\python.exe -m pytest                  # 期望 519 passed, 1 skipped（合计 520）
 .\.venv\Scripts\python.exe -m pcb_paint palettes list # 期望 12 行（见 §8 坑 3）
 ```
 
 当前基线（2026-12-21）：ComfyUI 状态以 `/pcb/health` 为准、EDA **4.1.126 daemon 正常**、
 `palettes/pcb_colors.json` **revision 5 / 11 套**、工作区干净（最近交付见 §11）。
 
-> 测试统计：`pytest -q` 实际输出 **514 passed, 1 skipped**（合计 515）。
+> 测试统计：`pytest -q` 实际输出 **519 passed, 1 skipped**（合计 520）。
 > 注意 `pyproject.toml` 的 `addopts` 已含 `-q`，命令行再加 `-q` 等于 `-qq`，
 > **会吞掉最后的统计行**；要看汇总用 `.\.venv\Scripts\python.exe -m pytest`（不带 `-q`）
 > 或 `-o addopts=""`。
@@ -134,6 +134,14 @@ projects/                # 运行产物，不进 git
 - 优先改 `palettes/pcb_colors.json`：新增对象要含 `slug / name / source / colors{5}`，并把 `revision +1`。
 - `source: card` = 内置实物色卡（UI 不给删），`estimated` = 自拟。
 - 不要只改文件不改 revision：UI 的乐观锁会认为没变化。
+- **勾选框**（2026-12-21 新增）：每个 palette 带 `enabled: {substrate,copper,copper_mask,mask,silk}`，缺省 / 旧文件视为全 `true`。
+  改状态走 `PcbPalette.with_enabled` / `PaletteLibrary.set_enabled` 或 `PUT /pcb/palettes {slug, field, enabled, expectedRevision}`；
+  五个全 `false` 必须拒绝（在 UI 和两处服务端都拦）。`render_outputs` 全选时走原逻辑；部分停用时按
+  「底色 → 基材 → 铺铜阻焊 → 露铜 → 丝印」的绘制顺序**跳过**停用角色，原区域露出下层（取消基材即 5 色→4 色），
+  没有下层可用（底色 mask 停用）时用 Lab 最近的启用色作底；分层 PNG 中停用角色变全透明，00 图里绝不出现停用色。
+  此时 coverage 是最终可见面积（`base` 对应 mask 角色，停用即 0）；`color_regions.disabled_roles` 记录当时停用角色。
+  任务幂等键包含色号库文件内容哈希（`_paletteStamp`），所以勾选 / 改色后同一请求会开新任务，不会命中旧结果。
+  回归测试在 `tests/test_enabled_colors.py`。
 
 ### 5.5 改提示词 / 生成参数
 - 默认提示词是 `pcb_paint/palette.py` 的 `FREE_COLOR_PROMPT`，`PcbPalette.prompt()` 直接返回它，
@@ -154,7 +162,7 @@ projects/                # 运行产物，不进 git
 - 自由五色下量化 `max_distance=999`（目标就是 k-means 的 5 个中心，让像素归到最近色区），
   不要改 `config.yaml` 里给旧链路用的 `quantize.max_distance: 45`。
 - `results.json` / 任务 item 的 `color_regions` 形状：
-  `{regions:[{id,hex,share}], mapping:{id:role}, auto:bool}`；角色固定 `silk/copper/copper_mask/mask/substrate`。
+  `{regions:[{id,hex,share}], mapping:{id:role}, auto:bool, disabled_roles?:[role]}`；角色固定 `silk/copper/copper_mask/mask/substrate`。
 - 切色号库不再重新取默认提示词、不清空用户编辑（默认提示词本身与色系无关）。
 - 用户自存的多套提示词在 `stateDir/prompts.json`（`GET/PUT /pcb/prompts`，带 revision 乐观锁），
   与「自由五色默认提示词」是两回事，别混。
@@ -170,7 +178,7 @@ projects/                # 运行产物，不进 git
 
 | 改了什么 | 必须跑 / 看什么 |
 |---|---|
-| Python 任意模块 | `pytest`（514 passed, 1 skipped）、`pcb_art doctor` |
+| Python 任意模块 | `pytest`（519 passed, 1 skipped）、`pcb_art doctor` |
 | `state.py` / 审批 | `pytest tests/test_state.py`，并手工确认旧审批会失效 |
 | 分层 / 输出 | `pcb_paint one` 一张，检查 5 PNG 尺寸=原图、分层 RGBA、转换图 RGB；`tests/test_color_regions.py` 覆盖识色 + 自动匹配 + remap |
 | UI（client.js） | 打开右侧栏四 tab 截图；深色主题下对比度；1024 视口 tab 不折行 |
@@ -194,7 +202,7 @@ projects/                # 运行产物，不进 git
 
 ```powershell
 .\.venv\Scripts\python.exe -m compileall -q pcb_art pcb_paint   # 语法/导入级检查
-.\.venv\Scripts\python.exe -m pytest                            # 514 passed, 1 skipped
+.\.venv\Scripts\python.exe -m pytest                            # 519 passed, 1 skipped
 ```
 
 动了 `dsh-plugin/` 再补一条 JS 语法检查：`node --check dsh-plugin/client.js`（`index.js` 是 ESM，
@@ -332,6 +340,7 @@ stateDir/presets.json     收藏的固定图库目录
 
 | commit | 内容 |
 |---|---|
+| （本次） | 色卡勾选框：每个色卡 5 个色号前加 checkbox（默认全选，至少留一种颜色）；`PcbPalette.enabled` + `PaletteLibrary.set_enabled` + `PUT /pcb/palettes {slug,field,enabled,expectedRevision}`；`render_outputs` 对部分停用按绘制顺序跳过该颜色（取消基材 → 5 色变 4 色，分层变透明；mask 停用回落 Lab 最近启用色）；`color_regions.disabled_roles` 标注；JobService 幂等键加入色号库文件哈希，勾选后同参数会新开任务；新增 `tests/test_enabled_colors.py`，519 passed, 1 skipped。 |
 | （本次） | 平涂风格提示词：逐张反推 `D:\Pictures\平涂风格` 的 23 张参考图并汇总到 `docs/style-prompts/平涂风格.md`；把 `FREE_COLOR_PROMPT` 重写为「现代二次元平涂插画海报」共性（硬边大色块 + 清晰线稿/无描边块面 + 成束长发 + 平面海报背景 + 限量配色 + 强剪影），保留原图约束与自由五色；`JobService.PIPELINE_REVISION` 升到 `flat-anime-v2`；新增文档同步/23 张覆盖率测试，514 passed, 1 skipped。 |
 | （本次） | 自由五色：默认图生图提示词改为「以原图为准、严格 5 色、色号自选（不写任何 hex / 色相 / 板层）」，`PcbPalette.prompt()` 与色号库脱钩；新增 `pcb_paint/regions.py` 用确定性 Lab k-means 识别 5 个色区并按 Lab 距离自动匹配 5 个板层角色；`worker` 改用量色目标为识别色的量化 + 色号库真实色渲染，产物 / 事件新增 `color_regions`；新增 `pcb_paint remap` / `POST /pcb/remap` / `RegionsService`：手动改 `mapping` 即重渲（不重生图），`reuse` 保留手动 mapping；UI「运行记录」加「五色 → 板层」折叠编辑器；测试 508→513 passed。 |
 | （本次 3） | 碎片策略改为「只提示不管制」：`max_fragments` 400→**30000** 并从上限变提示线；`validators` 的 `fragment_count` error→warning；Gate A 该项恒 `PASS`（超线只写"仅提示"）；`pcb_paint` 新增 `fragment_notice` 字段 + 一行提示；exact 的 demote 集去掉 `fragment_count`；新增 `tests/test_gates.py` 锁住该行为。版本 1.3.2 |

@@ -107,11 +107,18 @@ async function dispatch(req, res, services, url, origin) {
     if (method === 'PUT') {
       assertWrite()
       const body = await readJsonBody(req, services.config.requestBodyLimitBytes)
-      const snapshot = Array.isArray(body.palettes)
-        ? await services.palette.save({ palettes: body.palettes, expectedRevision: body.expectedRevision })
-        : await services.palette.setColor({
+      let snapshot
+      if (Array.isArray(body.palettes)) {
+        snapshot = await services.palette.save({ palettes: body.palettes, expectedRevision: body.expectedRevision })
+      } else if (typeof body.enabled === 'boolean') {
+        snapshot = await services.palette.setEnabled({
+          slug: body.slug, field: body.field, enabled: body.enabled, expectedRevision: body.expectedRevision,
+        })
+      } else {
+        snapshot = await services.palette.setColor({
           slug: body.slug, field: body.field, value: body.value, expectedRevision: body.expectedRevision,
         })
+      }
       services.prompt.invalidate()
       ok(res, snapshot)
       return

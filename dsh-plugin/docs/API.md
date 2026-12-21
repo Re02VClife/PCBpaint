@@ -122,6 +122,7 @@ transitions / palette / coverage / fragments / color_regions / warnings`。
 ```json
 {
   "outDir": "D:\\out\\job_x\\01_art",
+  "palette": "red",
   "bindings": { "c1": ["silk", "copper_mask"], "c2": ["mask"], "c3": ["substrate"], "c4": ["copper"], "c5": ["silk"] },
   "strokes": [
     { "id": "s1", "tool": "leaf", "region": "c1", "size": 24, "points": [[120, 40], [160, 80]] },
@@ -143,6 +144,9 @@ transitions / palette / coverage / fragments / color_regions / warnings`。
 - `transitions`：`fromRole` / `toRole` 必须是两个不同的板层角色；手动框选没填时服务端会用框内面积最大的
   两个生成色区各自可见角色补上。`polygons` 是多边形数组（像素坐标；可多个多边形）。`dotSize` 0.25–2.5、
   `pitch` 2–512px、`angle` 度数、`gradient` 0.1–8。`enabled:false` 可保留参数但暂不生效。
+- `palette`（可选）：PCB 色系 slug（来自 `GET /pcb/palettes`）。服务端在色号库里取对应色号并重渲，随后把
+  `palette_snapshot`（slug/name/colors/enabled）写回 `_work/color_regions.json`；不改 `bindings / strokes /
+  transitions` 与 `labels.png`。不传 `palette` 的普通编辑沿用当前快照；未知 slug 返回 400 `edit_failed`。
 - 重渲后：`labels.png`、`_work/layers/*.png`、5 张成品 PNG 更新；`_work/layers/layer_manifest.json` 与
   `*.svg` 被删除（手工编辑后旧制造矢量已失效；该模块只输出 PNG 预览）；`color_regions.json` / `results.json`
   和任务 item 写入 `color_regions.bindings`、`editor:true`；旧 UI 一对多映射编辑器看到 `bindings` 自动收起。

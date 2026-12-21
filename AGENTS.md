@@ -2,7 +2,7 @@
 
 > 给后续接手的 agent / 维护者。只写「改代码前必须知道的事实」和「改完怎么验」，
 > 用户文档看 `README.md`，接口契约看 `docs/CONTRACT.md`。
-> 事实快照：**2026-12-21**（V1.3.2 / 527 个测试 / 色号库 revision 5 / 11 套 / 碎片只提示）。
+> 事实快照：**2026-12-21**（V1.3.2 / 528 个测试 / 色号库 revision 5 / 11 套 / 碎片只提示）。
 
 ---
 
@@ -26,14 +26,14 @@
 
 ```powershell
 .\.venv\Scripts\python.exe -m pcb_art doctor          # 配置 / ComfyUI / EDA 三块状态
-.\.venv\Scripts\python.exe -m pytest                  # 期望 526 passed, 1 skipped（合计 527）
+.\.venv\Scripts\python.exe -m pytest                  # 期望 527 passed, 1 skipped（合计 528）
 .\.venv\Scripts\python.exe -m pcb_paint palettes list # 期望 12 行（见 §8 坑 3）
 ```
 
 当前基线（2026-12-21）：ComfyUI 状态以 `/pcb/health` 为准、EDA **4.1.126 daemon 正常**、
 `palettes/pcb_colors.json` **revision 5 / 11 套**、工作区干净（最近交付见 §11）。
 
-> 测试统计：`pytest -q` 实际输出 **526 passed, 1 skipped**（合计 527）。
+> 测试统计：`pytest -q` 实际输出 **527 passed, 1 skipped**（合计 528）。
 > 注意 `pyproject.toml` 的 `addopts` 已含 `-q`，命令行再加 `-q` 等于 `-qq`，
 > **会吞掉最后的统计行**；要看汇总用 `.\.venv\Scripts\python.exe -m pytest`（不带 `-q`）
 > 或 `-o addopts=""`。
@@ -166,6 +166,10 @@ projects/                # 运行产物，不进 git
   `suggest_transitions` 按相邻色区边界 `dilate(A,k)&dilate(B,k)` 生成多边形（默认带半宽≈短边1.2%，最多6组，跳过已建议 pair）。
   手动矩形未给 from/to 时 `_infer_role_pair` 取框内面积最大的两个生成色区各自可见主角色（不是 role_mask 计数，
   避免一对多把同色区两个角色误当两个交接层）。
+- **视图 / 色系**：大图上方 `data-pcb-editor-view="labels|preview"` 两个按钮切换「色块编辑 / 成品预览」；
+  成品预览是只读 `00_转换图.png`（随 revision 重载，切回色块编辑/点工具恢复画布）。右侧
+  `data-pcb-editor-palette` 下拉取 `GET /pcb/palettes`，`PUT /pcb/edit` 带可选 `palette: slug` →
+  `apply_editor` 用 `PaletteLibrary.load().get(slug)` 重渲并把 `palette_snapshot` 写回 meta（不改 bindings/strokes/labels）。
 - **模型标过渡**：`client.js` 的 `TRANSITION_PROMPT_APPEND` 只在勾选「让模型标出过渡区」时追加到本次生成
   `prompt` 末尾（`form.markTransitions` 不发给 `/pcb/run`，append 后 `prompt` 随请求进入幂等键）；提示只是引导，
   真正进入图层的过渡区仍靠编辑器「自动建议/矩形」圈定。
@@ -209,7 +213,7 @@ projects/                # 运行产物，不进 git
 
 | 改了什么 | 必须跑 / 看什么 |
 |---|---|
-| Python 任意模块 | `pytest`（526 passed, 1 skipped）、`pcb_art doctor` |
+| Python 任意模块 | `pytest`（527 passed, 1 skipped）、`pcb_art doctor` |
 | `state.py` / 审批 | `pytest tests/test_state.py`，并手工确认旧审批会失效 |
 | 分层 / 输出 | `pcb_paint one` 一张，检查 5 PNG 尺寸=原图、分层 RGBA、转换图 RGB；`tests/test_color_regions.py` 覆盖识色 + 自动匹配 + remap |
 | UI（client.js） | 打开右侧栏四 tab 截图；深色主题下对比度；1024 视口 tab 不折行 |
@@ -233,7 +237,7 @@ projects/                # 运行产物，不进 git
 
 ```powershell
 .\.venv\Scripts\python.exe -m compileall -q pcb_art pcb_paint   # 语法/导入级检查
-.\.venv\Scripts\python.exe -m pytest                            # 526 passed, 1 skipped
+.\.venv\Scripts\python.exe -m pytest                            # 527 passed, 1 skipped
 ```
 
 动了 `dsh-plugin/` 再补一条 JS 语法检查：`node --check dsh-plugin/client.js`（`index.js` 是 ESM，
@@ -372,6 +376,7 @@ stateDir/presets.json     收藏的固定图库目录
 
 | commit | 内容 |
 |---|---|
+| （本次） | 编辑器增强：大图上方加「色块编辑 / 成品预览」切换（只读成品按 revision 重载）；右侧加「PCB 色系」下拉（`GET /pcb/palettes`），`PUT /pcb/edit {palette}` 切到其他色号库并重渲、更新 meta 的 palette 快照（不改色区/笔画/过渡区）；`tests/test_editor.py` 加色系切换测试（8 项），527 passed, 1 skipped。 |
 | （本次修复） | 真实 UI 反馈修复：① 运行记录任务行右上角新增「✎ 编辑」快捷入口（`data-pcb-edit-quick`，选了首个 done 且有 color_regions 的 item；不必滚到详情底部才看到按钮）；② `/pcb/file` 对 `JobService.isKnownImagePath`（任务 source / request.image）放行 allowRoots 外的原图，修复成品图库原图缩略图 403 裂图（未知越界路径仍 403）。 |
 | （本次） | 图像编辑模块：`pcb_paint/editor.py` + `EditorService` + `/pcb/edit`(GET/PUT) + `/pcb/edit/suggest` + 全屏 `ImageEditor`（运行记录 → ✎ 图像编辑）。生成色区 ↔ PCB 色卡一对多绑定（`bindings`，任意多对多，至少一个）；`strokes` 柳叶笔/圆头笔/橡皮从 `base_labels.png` 重放；`transitions` 波点过渡按 `dA-dB` 距离场 + 两交接层灰度亮度做阈值点阵（dotSize/pitch/angle/gradient 可调），支持沿边界自动建议与矩形框选；手工编辑删除旧 SVG/manifest（只重渲 PNG，不重新生图）；生成参数页加「让模型标出过渡区」提示词附加开关；新增 `tests/test_editor.py`（7 项），UI E2E 19/19；526 passed, 1 skipped。 |
 | （本次） | 色卡勾选框：每个色卡 5 个色号前加 checkbox（默认全选，至少留一种颜色）；`PcbPalette.enabled` + `PaletteLibrary.set_enabled` + `PUT /pcb/palettes {slug,field,enabled,expectedRevision}`；`render_outputs` 对部分停用按绘制顺序跳过该颜色（取消基材 → 5 色变 4 色，分层变透明；mask 停用回落 Lab 最近启用色）；`color_regions.disabled_roles` 标注；JobService 幂等键加入色号库文件哈希，勾选后同参数会新开任务；新增 `tests/test_enabled_colors.py`，519 passed, 1 skipped。 |

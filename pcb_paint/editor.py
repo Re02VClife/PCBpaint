@@ -19,8 +19,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .palette import FIELDS, PcbPalette
-from .regions import palette_from_snapshot
+from .palette import FIELDS, PaletteLibrary, PcbPalette
+from .regions import palette_from_snapshot, palette_snapshot
 from .worker import FILES, _alpha, _update_results_json, render_outputs, write_layer
 
 STATE_VERSION = 1
@@ -697,7 +697,17 @@ def apply_editor(
     out_dir = Path(out_dir)
     state = ensure_editor(out_dir)
     meta = _read_json(out_dir / "_work" / "color_regions.json")
-    palette = palette_from_snapshot(meta.get("palette") or {})
+    requested_palette = payload.get("palette") if isinstance(payload, Mapping) else None
+    if requested_palette is not None and str(requested_palette).strip() != "":
+        slug = str(requested_palette).strip()
+        try:
+            palette = PaletteLibrary.load().get(slug)
+        except Exception as exc:  # noqa: BLE001
+            raise EditorError(f"未知的 PCB 色系：{slug}") from exc
+        # 切换 PCB 色系后把新快照写进 color_regions.json；之后不带 palette 的编辑沿用此快照。
+        meta["palette"] = palette_snapshot(palette)
+    else:
+        palette = palette_from_snapshot(meta.get("palette") or {})
     regions = [dict(r) for r in (meta.get("regions") or [])]
     ids = [str(r["id"]) for r in regions]
     w, h = _image_size(out_dir)

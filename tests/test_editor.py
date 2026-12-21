@@ -186,3 +186,36 @@ def test_transition_validation_warning_and_manual_infer(tmp_path: Path) -> None:
     t2 = res2["transitions"][0]
     assert t2["fromRole"] in FIELDS and t2["toRole"] in FIELDS and t2["fromRole"] != t2["toRole"]
     assert res2["warnings"] == [] or any("没有同时覆盖" not in w for w in res2["warnings"])
+
+
+def test_switch_palette_recolors_without_touching_regions(tmp_path: Path) -> None:
+    out, snap = _fixture(tmp_path)
+    labels_before = _read_label_png(out / "_work" / "editor" / "labels.png", snap["regions"])
+    library = PaletteLibrary.load(DEFAULT_LIBRARY)
+    other_slug, other = next(
+        (slug, p) for slug, p in library.palettes.items()
+        if slug != snap["palette"]["slug"] and all(p.enabled.get(f, True) for f in FIELDS)
+    )
+    res = apply_editor(out, {
+        "bindings": snap["bindings"], "strokes": snap["strokes"], "transitions": snap["transitions"],
+        "palette": other_slug,
+    })
+    assert res["palette"]["slug"] == other_slug
+    other_colors = other.to_dict()["colors"]
+    assert res["palette"]["colors"] == {f: other_colors[f] for f in FIELDS}
+    labels_after = _read_label_png(out / "_work" / "editor" / "labels.png", snap["regions"])
+    assert np.array_equal(labels_before, labels_after), "切换 PCB 色系不应改变生成色区图"
+    arr = np.asarray(Image.open(out / "00_转换图.png").convert("RGB")).reshape(-1, 3)
+    used = {f"#{int(r):02X}{int(g):02X}{int(b):02X}" for r, g, b in np.unique(arr, axis=0)}
+    allowed = {str(v).upper() for v in other_colors.values()}
+    assert used <= allowed and len(used) >= 3, (used, allowed)
+    meta = json.loads((out / "_work" / "color_regions.json").read_text(encoding="utf-8"))
+    assert meta["palette"]["slug"] == other_slug
+    # 之后不带 palette 的普通编辑沿用刚切换的色系
+    res2 = apply_editor(out, {"bindings": res["bindings"], "strokes": res["strokes"], "transitions": res["transitions"]})
+    assert res2["palette"]["slug"] == other_slug
+    with pytest.raises(EditorError, match="未知的 PCB 色系"):
+        apply_editor(out, {
+            "bindings": res["bindings"], "strokes": res["strokes"], "transitions": res["transitions"],
+            "palette": "no-such-palette",
+        })

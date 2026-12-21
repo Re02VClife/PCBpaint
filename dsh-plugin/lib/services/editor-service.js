@@ -69,12 +69,13 @@ export class EditorService {
     return this._exec(['edit-state', real])
   }
 
-  async apply({ outDir, bindings, strokes, transitions } = {}) {
+  async apply({ outDir, bindings, strokes, transitions, palette } = {}) {
     const real = await this._outDir(outDir)
     const editorDir = join(real, '_work', 'editor')
     await mkdir(editorDir, { recursive: true })
     const tmp = join(editorDir, `request-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.json`)
     const payload = { bindings, strokes: strokes ?? [], transitions: transitions ?? [] }
+    if (palette !== undefined && palette !== null && String(palette).trim() !== '') payload.palette = String(palette).trim()
     await writeFile(tmp, JSON.stringify(payload), 'utf8')
     try {
       return await this._exec(['edit-apply', real, '--request-file', tmp])

@@ -279,6 +279,7 @@ async function dispatch(req, res, services, url, origin) {
       const body = await readJsonBody(req, services.config.requestBodyLimitBytes)
       const result = await services.editor.apply({
         outDir: body.outDir, bindings: body.bindings, strokes: body.strokes, transitions: body.transitions,
+        palette: body.palette,
       })
       const updatedJobs = await services.jobs.updateItemByOutDir(result.out_dir, {
         color_regions: result.color_regions,

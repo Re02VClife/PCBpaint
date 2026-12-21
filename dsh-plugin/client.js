@@ -1642,6 +1642,8 @@ window.__ModuleLoader__.load({
       const [mode, setMode] = useState('paint')
       const [selected, setSelected] = useState(null)
       const [dirty, setDirty] = useState(false)
+      const [view, setView] = useState('labels')
+      const [paletteList, setPaletteList] = useState([])
       const busyRef = useRef(false)
       const canvasRef = useRef(null)
       const baseImageRef = useRef(null)
@@ -1695,9 +1697,13 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         let alive = true
         setLoading(true); setError('')
-        api.get(`pcb/edit?outDir=${encodeURIComponent(outDir)}`).then((s) => {
+        Promise.all([
+          api.get(`pcb/edit?outDir=${encodeURIComponent(outDir)}`),
+          api.get('pcb/palettes').catch(() => null),
+        ]).then(([s, paletteSnapshot]) => {
           if (!alive) return
           setSnap(s); setBindings(s.bindings); setTransitions(s.transitions ?? []); setStrokes(s.strokes ?? [])
+          setPaletteList(paletteSnapshot?.palettes ?? [])
           setPaintRegion(s.regions?.[0]?.id ?? 'c1')
           setBrush(Math.max(6, Math.round(Math.min(s.width, s.height) * 0.025)))
           setSelected(s.transitions?.[0]?.id ?? null)
@@ -1723,6 +1729,7 @@ window.__ModuleLoader__.load({
           strokes: patch.strokes !== undefined ? patch.strokes : strokes,
           transitions: patch.transitions !== undefined ? patch.transitions : transitions,
         }
+        if (patch.palette !== undefined) body.palette = patch.palette
         try {
           const s = await api.put('pcb/edit', body)
           acceptSnapshot(s)
@@ -1757,6 +1764,12 @@ window.__ModuleLoader__.load({
         setBindings(next)
         const ok = await commit({ bindings: next })
         if (!ok && snap?.bindings) setBindings(snap.bindings)
+      }
+
+      const switchPalette = async (slug) => {
+        if (busyRef.current || !slug || slug === snap?.palette?.slug) return
+        const ok = await commit({ palette: slug })
+        if (ok) setStatus('已切换 PCB 色系并重渲')
       }
 
       const undoStroke = async () => {
@@ -1886,7 +1899,7 @@ window.__ModuleLoader__.load({
       }
 
       const onPointerDown = (e) => {
-        if (e.button !== 0 || busyRef.current || !snap) return
+        if (e.button !== 0 || busyRef.current || !snap || view !== 'labels') return
         e.preventDefault()
         try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* 忽略 */ }
         const pt = pointOf(e)
@@ -1975,12 +1988,14 @@ window.__ModuleLoader__.load({
       const toolBtn = (key, label) => h('button', {
         key, type: 'button', disabled: busy,
         'data-pcb-editor-tool': key,
-        style: { ...compactBtn, fontWeight: tool === key && mode === 'paint' ? 700 : 400, borderColor: tool === key && mode === 'paint' ? 'var(--dsw-alias-brand-primary)' : undefined },
-        onClick: () => { setTool(key); setMode('paint') },
+        style: { ...compactBtn, fontWeight: view === 'labels' && tool === key && mode === 'paint' ? 700 : 400, borderColor: view === 'labels' && tool === key && mode === 'paint' ? 'var(--dsw-alias-brand-primary)' : undefined },
+        onClick: () => { setTool(key); setMode('paint'); setView('labels') },
       }, label)
       const selectedTr = transitions.find((t) => t.id === selected) ?? null
       const paletteColors = snap.palette?.colors ?? {}
       const paletteDisabled = snap.palette?.enabled ?? {}
+      const paletteChoices = (paletteList.length ? paletteList : (snap.palette?.slug ? [snap.palette] : []))
+      const currentPalette = paletteChoices.find((p) => p.slug === snap.palette?.slug) ?? snap.palette ?? null
 
       const sliderRow = (tr, field, label, min, max, step, fmt) => h('label', {
         key: field, style: { display: 'grid', gridTemplateColumns: '74px 1fr 46px', alignItems: 'center', gap: 6, fontSize: 10 },
@@ -2011,23 +2026,47 @@ window.__ModuleLoader__.load({
           ]),
           h('div', { key: 'body', style: { flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 370px', gap: 10, padding: 10 } }, [
             h('div', { key: 'left', style: { minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 8 } }, [
-              h('div', { key: 'hint', style: { ...C.muted, fontSize: 10, lineHeight: 1.5 } },
-                mode === 'rect'
-                  ? '过渡区框选：在下面的色块图上拖一个矩形（松开即添加），再到右侧调整交接图层与波点参数。'
-                  : '在下面的色块图上按住拖动即可改色块。柳叶笔：从起点拖到终点；圆头笔：自由画；橡皮：恢复基线。松开自动保存并重渲。'),
+              h('div', { key: 'hintrow', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } }, [
+                h('div', { key: 'hint', style: { ...C.muted, fontSize: 10, lineHeight: 1.5, flex: '1 1 240px' } },
+                  view === 'preview'
+                    ? '成品预览（只读）：这是按当前绑定与波点参数重渲后的 00_转换图。切回「色块编辑」继续手绘或框选过渡区。'
+                    : mode === 'rect'
+                      ? '过渡区框选：在下面的色块图上拖一个矩形（松开即添加），再到右侧调整交接图层与波点参数。'
+                      : '在下面的色块图上按住拖动即可改色块。柳叶笔：从起点拖到终点；圆头笔：自由画；橡皮：恢复基线。松开自动保存并重渲。'),
+                h('div', { key: 'views', style: { display: 'flex', gap: 4, flex: 'none' } }, [
+                  h('button', {
+                    key: 'labels', type: 'button', 'data-pcb-editor-view': 'labels', disabled: busy,
+                    style: { ...compactBtn, fontWeight: view === 'labels' ? 700 : 400, borderColor: view === 'labels' ? 'var(--dsw-alias-brand-primary)' : undefined },
+                    onClick: () => setView('labels'),
+                  }, '色块编辑'),
+                  h('button', {
+                    key: 'preview', type: 'button', 'data-pcb-editor-view': 'preview', disabled: busy,
+                    style: { ...compactBtn, fontWeight: view === 'preview' ? 700 : 400, borderColor: view === 'preview' ? 'var(--dsw-alias-brand-primary)' : undefined },
+                    onClick: () => { dragRef.current = null; setMode('paint'); setView('preview') },
+                  }, '成品预览'),
+                ]),
+              ]),
               h('div', {
                 key: 'stage',
                 style: { flex: 1, minHeight: 0, overflow: 'auto', background: 'rgba(0,0,0,.25)', borderRadius: 8, border: `1px solid ${border}`, padding: 8, display: 'flex', alignItems: 'flex-start', justifyContent: 'center' },
-              }, h('canvas', {
-                key: 'canvas', ref: canvasRef, width: snap.width, height: snap.height,
-                'data-pcb-editor-canvas': 'true',
-                onPointerDown, onPointerMove, onPointerUp, onPointerCancel: () => { dragRef.current = null; restoreBaseImage() },
-                style: { display: 'block', maxWidth: '100%', maxHeight: '72vh', width: 'auto', height: 'auto', cursor: 'crosshair', touchAction: 'none', outline: busy ? `2px dashed ${TONE.warn}` : 'none' },
-              })),
+              }, [
+                h('canvas', {
+                  key: 'canvas', ref: canvasRef, width: snap.width, height: snap.height,
+                  'data-pcb-editor-canvas': 'true',
+                  onPointerDown, onPointerMove, onPointerUp, onPointerCancel: () => { dragRef.current = null; restoreBaseImage() },
+                  style: { display: view === 'labels' ? 'block' : 'none', maxWidth: '100%', maxHeight: '72vh', width: 'auto', height: 'auto', cursor: 'crosshair', touchAction: 'none', outline: busy ? `2px dashed ${TONE.warn}` : 'none' },
+                }),
+                h('img', {
+                  key: 'bigPreview', 'data-pcb-editor-bigpreview': 'true',
+                  src: fileUrl(snap.preview) + `&v=${snap.revision}&t=${Date.now()}`,
+                  alt: '成品预览（大图）',
+                  style: { display: view === 'preview' ? 'block' : 'none', maxWidth: '100%', maxHeight: '72vh', width: 'auto', height: 'auto', borderRadius: 6 },
+                }),
+              ]),
               h('div', { key: 'tools', style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 10 } }, [
                 h('span', { key: 'lt', style: { color: muted } }, '工具'),
                 toolBtn('leaf', '柳叶笔'), toolBtn('round', '圆头笔'), toolBtn('erase', '橡皮'),
-                h('button', { key: 'mode', type: 'button', style: { ...compactBtn, fontWeight: mode === 'rect' ? 700 : 400 }, disabled: busy, onClick: () => setMode(mode === 'rect' ? 'paint' : 'rect') }, mode === 'rect' ? '退出框选' : '▭ 矩形过渡区'),
+                h('button', { key: 'mode', type: 'button', style: { ...compactBtn, fontWeight: view === 'labels' && mode === 'rect' ? 700 : 400 }, disabled: busy, onClick: () => { setView('labels'); setMode(mode === 'rect' ? 'paint' : 'rect') } }, mode === 'rect' ? '退出框选' : '▭ 矩形过渡区'),
                 h('span', { key: 'bl', style: { color: muted } }, '笔宽'),
                 h('input', { key: 'br', type: 'range', min: 2, max: Math.max(20, Math.round(Math.min(snap.width, snap.height) * 0.25)), value: brush, onChange: (e) => setBrush(Number(e.target.value)), style: { width: 90 } }),
                 h('span', { key: 'bv', style: { ...C.mono } }, `${brush}px`),
@@ -2048,6 +2087,20 @@ window.__ModuleLoader__.load({
             h('div', { key: 'side', style: { minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingRight: 2 } }, [
               h('div', { key: 'bind', style: { ...C.card, padding: 8 } }, [
                 h('div', { key: 'h', style: { fontSize: 12, fontWeight: 700, marginBottom: 4 } }, '1 · 生成色卡 → PCB 色卡'),
+                h('div', { key: 'palsel', style: { display: 'flex', alignItems: 'center', gap: 5, marginBottom: 5 } }, [
+                  h('span', { key: 'l', style: { ...C.muted, fontSize: 10, flex: 'none' } }, 'PCB 色系'),
+                  h('select', {
+                    key: 's', value: snap.palette?.slug ?? '', disabled: busy,
+                    'data-pcb-editor-palette': 'true',
+                    title: '切换到其他 PCB 色号库并按新颜色重渲（不改生成色区、手绘与过渡区参数）',
+                    style: { ...C.select, flex: 1, minWidth: 0, padding: '2px 4px', fontSize: 10 },
+                    onChange: (e) => { void switchPalette(e.target.value) },
+                  }, paletteChoices.map((p) => {
+                    const off = Object.values(p.enabled ?? {}).filter((v) => v === false).length
+                    return h('option', { key: p.slug, value: p.slug }, `${p.name ?? p.slug}${off ? `（${off} 色停用）` : ''}`)
+                  })),
+                  h('span', { key: 'cur', style: { ...C.mono, fontSize: 9, color: muted, flex: 'none' } }, currentPalette?.slug ?? ''),
+                ]),
                 h('div', { key: 'd', style: { ...C.muted, fontSize: 9.5, lineHeight: 1.5, marginBottom: 4 } }, '一个生成色区可以同时绑定多个 PCB 颜色/板层（一对多）；多个色区也可绑同一层。点下方色块可把它设为当前画笔色区。'),
                 ... (snap.regions ?? []).map((r) => h('div', { key: r.id, style: { border: `1px solid ${border}`, borderRadius: 7, padding: 5, marginBottom: 4, background: paintRegion === r.id ? 'color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent)' : surface } }, [
                   h('button', {

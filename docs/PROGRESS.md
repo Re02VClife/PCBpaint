@@ -45,3 +45,28 @@
 2. 工作流参数：允许在面板里改 resolution / steps / seed 并透传到运行（不改工作流文件）。
 3. 批量并发：可配置的并发上限 + 队列优先级。
 4. 22 张成品用 5 套色卡重跑一轮，替换早期自拟色系版本。
+
+## 最近交付（2026-12-21，从 AGENTS §11 移交）
+
+| commit | 内容 |
+|---|---|
+| （本次） | 编辑器增强：大图上方加「色块编辑 / 成品预览」切换（只读成品按 revision 重载）；右侧加「PCB 色系」下拉（`GET /pcb/palettes`），`PUT /pcb/edit {palette}` 切到其他色号库并重渲、更新 meta 的 palette 快照（不改色区/笔画/过渡区）；`tests/test_editor.py` 加色系切换测试（8 项），527 passed, 1 skipped。 |
+| （本次修复） | 真实 UI 反馈修复：① 运行记录任务行右上角新增「✎ 编辑」快捷入口（`data-pcb-edit-quick`，选了首个 done 且有 color_regions 的 item；不必滚到详情底部才看到按钮）；② `/pcb/file` 对 `JobService.isKnownImagePath`（任务 source / request.image）放行 allowRoots 外的原图，修复成品图库原图缩略图 403 裂图（未知越界路径仍 403）。 |
+| （本次） | 图像编辑模块：`pcb_paint/editor.py` + `EditorService` + `/pcb/edit`(GET/PUT) + `/pcb/edit/suggest` + 全屏 `ImageEditor`（运行记录 → ✎ 图像编辑）。生成色区 ↔ PCB 色卡一对多绑定（`bindings`，任意多对多，至少一个）；`strokes` 柳叶笔/圆头笔/橡皮从 `base_labels.png` 重放；`transitions` 波点过渡按 `dA-dB` 距离场 + 两交接层灰度亮度做阈值点阵（dotSize/pitch/angle/gradient 可调），支持沿边界自动建议与矩形框选；手工编辑删除旧 SVG/manifest（只重渲 PNG，不重新生图）；生成参数页加「让模型标出过渡区」提示词附加开关；新增 `tests/test_editor.py`（7 项），UI E2E 19/19；526 passed, 1 skipped。 |
+| （本次） | 色卡勾选框：每个色卡 5 个色号前加 checkbox（默认全选，至少留一种颜色）；`PcbPalette.enabled` + `PaletteLibrary.set_enabled` + `PUT /pcb/palettes {slug,field,enabled,expectedRevision}`；`render_outputs` 对部分停用按绘制顺序跳过该颜色（取消基材 → 5 色变 4 色，分层变透明；mask 停用回落 Lab 最近启用色）；`color_regions.disabled_roles` 标注；JobService 幂等键加入色号库文件哈希，勾选后同参数会新开任务；新增 `tests/test_enabled_colors.py`，519 passed, 1 skipped。 |
+| （本次） | 平涂风格提示词：逐张反推 `D:\Pictures\平涂风格` 的 23 张参考图并汇总到 `docs/style-prompts/平涂风格.md`；把 `FREE_COLOR_PROMPT` 重写为「现代二次元平涂插画海报」共性（硬边大色块 + 清晰线稿/无描边块面 + 成束长发 + 平面海报背景 + 限量配色 + 强剪影），保留原图约束与自由五色；`JobService.PIPELINE_REVISION` 升到 `flat-anime-v2`；新增文档同步/23 张覆盖率测试，514 passed, 1 skipped。 |
+| （本次） | 自由五色：默认图生图提示词改为「以原图为准、严格 5 色、色号自选（不写任何 hex / 色相 / 板层）」，`PcbPalette.prompt()` 与色号库脱钩；新增 `pcb_paint/regions.py` 用确定性 Lab k-means 识别 5 个色区并按 Lab 距离自动匹配 5 个板层角色；`worker` 改用量色目标为识别色的量化 + 色号库真实色渲染，产物 / 事件新增 `color_regions`；新增 `pcb_paint remap` / `POST /pcb/remap` / `RegionsService`：手动改 `mapping` 即重渲（不重生图），`reuse` 保留手动 mapping；UI「运行记录」加「五色 → 板层」折叠编辑器；测试 508→513 passed。 |
+| （本次 3） | 碎片策略改为「只提示不管制」：`max_fragments` 400→**30000** 并从上限变提示线；`validators` 的 `fragment_count` error→warning；Gate A 该项恒 `PASS`（超线只写"仅提示"）；`pcb_paint` 新增 `fragment_notice` 字段 + 一行提示；exact 的 demote 集去掉 `fragment_count`；新增 `tests/test_gates.py` 锁住该行为。版本 1.3.2 |
+| （本次 2） | 仓库转公开后的脱敏：`C:\Users\<用户名>` → `%USERPROFILE%` / `<你的用户名>`（docs 4 个文件 8 处）、`eda_adapter.DEFAULT_EASYEDA_BIN` 改用 `Path.home()`（行为等价）、`dsh-plugin/lib/config.js` 的 DEFAULTS 改为基于 cwd 推导（不含机器路径）、`dsh-plugin/docs/API.md` 与 README/DETAIL 的示例路径换成占位符；版本 1.3.1、插件 0.1.1 |
+| （本次） | README 重写：整体框架 / 设备支持矩阵 / 部署流程 / 容量预算 / 9 张界面截图（`docs/images/ui/`）/ 端到端演示（`docs/images/demo/`）；版本号 1.0.0 → 1.3.0；`.gitignore` 加 `dist/` `build/` `*.egg-info/`；首发 Releases（源码包 + wheel/sdist + 插件 bundle + 演示产物） |
+| `cd344b6` | 修提示词/预设/色系「写入无反应」：`window.prompt` 在 Electron 里返回 null，三处全改内联输入；「覆盖」改用文本框当前内容 |
+| `734692c` | 单张图片来源：拖入 / 粘贴 / 选文件 / 从图库选；Desktop 走 `__DSH_HOST_PATHS__.pathFor` 零副本，浏览器与剪贴板截图兜底 `POST /pcb/import` |
+| `ea02e81` | 插件后端：提示词库 `prompts.json`、预设图库 `presets.json`、`POST /pcb/open`（资源管理器打开/选中，文件只选中不执行）、`DELETE /pcb/jobs/:id?purge=1`（软删 + 产物逐级校验）；契约 `docs/UI-OPT-CONTRACT.md` |
+| `26381b2` | UI 布局：色卡 `auto-fill` 多列（230~470px）、主按钮自动对比色、图库缩略图 `contain` + 筛选栏 `sticky`、生成参数 `auto-fit` 分栏 |
+| `5ce434f` | UI 功能：提示词管理弹层（全局一库 + 可选色系标签）、图库「打开位置」、任务增删、原图目录预设 chip + 打开文件夹；顺手修 P1-7 切色系清空提示词 |
+| `76e329b` | 修自动对比色读错变量宿主（`<body>` 而非 `:root`）：主按钮 1.05 → 18.07 |
+| `5785948` | 分层 PNG 改 RGBA 透明底（`write_layer` 加 `background`）、`contact_sheet` 按色系垫底、色号库删 `orange`（revision 5）、测试补透明底断言、README/SKILL 同步 |
+| `dab3883` | `AGENTS.md` 维护指南（含 §7 交付纪律）+ `.gitignore` 加 `.test-out/` |
+
+之后的提交看 `git log --oneline -5`。工作区应保持干净：`git status --short` 里只该出现运行产物（已被忽略）
+或明确的下一次改动。有未提交改动就先按 AGENTS 的交付步骤走完，别把它留给下一个人。

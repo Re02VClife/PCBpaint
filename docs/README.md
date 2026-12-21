@@ -28,6 +28,16 @@
 | [`../dsh-plugin/docs/SECURITY.md`](../dsh-plugin/docs/SECURITY.md) | 路径 / CSRF / 限制 |
 | [`../dsh-plugin/docs/TROUBLESHOOTING.md`](../dsh-plugin/docs/TROUBLESHOOTING.md) | 排错 |
 
+## 维护参考
+
+| 文档 | 说明 |
+|---|---|
+| [`../AGENTS.md`](../AGENTS.md) | 日常改动只需先看这一份：红线、验收、交付 |
+| [`PITFALLS.md`](PITFALLS.md) | 已知陷阱与血泪（按踩坑概率排序） |
+| [`EDITOR.md`](EDITOR.md) | 图像编辑模块的数据模型、波点算法与调试锚点 |
+| [`QUICKREF.md`](QUICKREF.md) | CLI 命令、`/pcb/*` 路由与落盘结构速查 |
+| [`UI-OPT-CONTRACT.md`](UI-OPT-CONTRACT.md) | UI 优化轮次契约 |
+
 ## 归档（历史）
 
 | 文档 | 说明 |

@@ -44,3 +44,14 @@ Python `--jsonl` 每行：
 - 色号取样自色卡照片，与实物存在色差；下单前仍以板厂打样为准。
 - 工作流页只读节点白名单，不写回 `workflows/*.json`；`seed` / `maxPixels` 是运行参数。
 - 白 / 黑板的铺铜与无铜几乎同色，分层几何正确但视觉对比弱（实物如此）。
+
+## 单张图片来源（从 AGENTS §5.1.1 移交）
+
+- 面板根 div 带 `data-pcb-panel="root"`，整块都是拖放目标；隐藏 input 带 `data-pcb-file-input="image"`（e2e 用这两个锚点，别靠文本猜）。
+- **Desktop 窗口有 `window.__DSH_HOST_PATHS__.pathFor(file)`**（Electron `webUtils.getPathForFile`，
+  由 `lib/preload-app.cjs` 注入），拖入 / 文件对话框选中的 File 能换回真实路径 → 零副本，Python 读的就是用户原图。
+- **浏览器形态没有这个 bridge**，剪贴板截图也没有源文件 → 兜底 `POST /pcb/import` 把字节落一份到
+  `stateDir/imports/`，用返回的绝对路径。UI 文案会随 `hasHostPathBridge()` 自动变（"不复制" / "会复制一份"）。
+- 粘贴只在「焦点在面板内」或「最近 30 秒点过面板」时接管，且没有文件就完全放行——否则会抢走聊天框里粘贴图片的默认行为。
+- 单张文件选择器可把 `allowRoots` 外的绝对路径写进任务；`/pcb/file` 只会额外放行任务记录中的
+  `item.source` / `request.image`，其他越界路径仍 403。

@@ -25,6 +25,11 @@
 
 `/pcb/file` 只返回通过上述校验的图片，单文件 ≤ 20 MiB。
 
+例外（2026-12-21）：单张生成可从文件选择器选 `allowRoots` 之外的原图（例如 `D:\Pictures\ai\…`）。
+`JobService.isKnownImagePath()` 只对当前任务记录里真实出现过的 `item.source` / `request.image` 放行
+`/pcb/file`，并要求图片扩展名 + 真实文件存在；用于运行记录与成品图库的原图缩略图。
+其他越界路径（哪怕同目录）仍返回 403；不放宽 `allowRoots`，也不把目录加入图库扫描范围。
+
 ## 工作流
 
 - 只输出白名单字段：节点 id / class_type / title / seed / steps / resolution / prompt 等。

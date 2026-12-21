@@ -1495,6 +1495,7 @@ window.__ModuleLoader__.load({
             const done = (stats.succeeded ?? 0) + (stats.failed ?? 0)
             const active = task?.id === job.id
             const terminal = isTerminalJob(job.status)
+            const editItem = (job.items ?? []).find((it) => it?.state === 'done' && it.outDir && it.color_regions)
             return h('div', {
               key: job.id,
               onClick: () => onSelect(job.id),
@@ -1506,6 +1507,13 @@ window.__ModuleLoader__.load({
               h('div', { key: 'h', style: C.row }, [
                 h('span', { key: 'id', style: { ...C.mono, flex: 1, whiteSpace: 'normal', wordBreak: 'break-all', fontSize: 9.5 } }, `#${job.id}`),
                 h(StatusBadge, { key: 's', status: job.status }),
+                editItem ? h('button', {
+                  key: 'e', type: 'button',
+                  style: { ...C.button, padding: '2px 6px', fontSize: 9.5, flex: 'none', fontWeight: 700 },
+                  title: '直接打开这个成功作品的图像编辑（色卡绑定 / 柳叶笔 / 波点过渡）',
+                  'data-pcb-edit-quick': editItem.outDir,
+                  onClick: (e) => { e.stopPropagation(); onSelect(job.id); onEdit?.(editItem.outDir) },
+                }, '✎ 编辑') : null,
                 h('button', {
                   key: 'd', type: 'button',
                   style: {

@@ -424,6 +424,33 @@ export class JobService {
       .slice(0, limit)
   }
 
+  /**
+   * 单张生成可选择允许根目录之外的原图（如 D:\Pictures\ai）。
+   * /pcb/file 只对任务记录里真实出现过的 source / request.image 放行，
+   * 避免为了显示原图把整个盘或任意目录加入 allowRoots。
+   */
+  isKnownImagePath(path) {
+    const want = String(path ?? '').trim()
+    if (!want) return false
+    const normalize = (p) => {
+      try {
+        const resolved = resolve(String(p))
+        return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+      } catch {
+        return ''
+      }
+    }
+    const target = normalize(want)
+    if (!target) return false
+    for (const job of this.jobs.values()) {
+      if (job.request?.image && normalize(job.request.image) === target) return true
+      for (const item of job.items ?? []) {
+        if (item?.source && normalize(item.source) === target) return true
+      }
+    }
+    return false
+  }
+
   /** 任务日志尾部。 */
   async logTail(jobId, lines = 50) {
     const job = this.jobs.get(jobId)

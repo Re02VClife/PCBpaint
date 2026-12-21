@@ -144,7 +144,7 @@ projects/                # 运行产物，不进 git
   回归测试在 `tests/test_enabled_colors.py`。
 
 ### 5.4.1 图像编辑模块（2026-12-21 新增）
-- 入口：「运行记录」成功作品 → `✎ 图像编辑`；全屏弹窗在 `dsh-plugin/client.js` 的 `ImageEditor`。路由
+- 入口：「运行记录」成功作品的任务行右上角 `✎ 编辑`（`data-pcb-edit-quick`），或选中任务后详情底部 `✎ 图像编辑`；全屏弹窗在 `dsh-plugin/client.js` 的 `ImageEditor`。路由
   `GET /pcb/edit?outDir=…` / `PUT /pcb/edit` / `POST /pcb/edit/suggest` → `EditorService` → CLI
   `pcb_paint edit-state | edit-apply --request-file | edit-suggest` → `pcb_paint/editor.py`。
 - 编辑状态在 `<out>/_work/editor/`：`state.json`（`version/revision/updated_at/bindings/strokes/transitions`）、
@@ -170,6 +170,9 @@ projects/                # 运行产物，不进 git
   `prompt` 末尾（`form.markTransitions` 不发给 `/pcb/run`，append 后 `prompt` 随请求进入幂等键）；提示只是引导，
   真正进入图层的过渡区仍靠编辑器「自动建议/矩形」圈定。
 - 测试：`tests/test_editor.py`（初始化/空改==原图、一对多、柳叶/圆头/擦除、自动建议、灰度波点、参数变化、warning、推断）。
+- 原图显示：单张文件选择器可给任务 `request.image` / `item.source` 传 `allowRoots` 外的绝对路径；`sendFile` 在
+  `PathGuard` 拒绝后仅放行 `JobService.isKnownImagePath(path)` 为真的路径（仍需图片扩展名、`realpath` 后存在），
+  其他越界路径保持 403。这样成品图库中原图缩略图、运行记录详情不会因 `D:\Pictures\ai\…` 越界而裂图。
 
 ### 5.5 改提示词 / 生成参数
 - 默认提示词是 `pcb_paint/palette.py` 的 `FREE_COLOR_PROMPT`，`PcbPalette.prompt()` 直接返回它，
@@ -369,6 +372,7 @@ stateDir/presets.json     收藏的固定图库目录
 
 | commit | 内容 |
 |---|---|
+| （本次修复） | 真实 UI 反馈修复：① 运行记录任务行右上角新增「✎ 编辑」快捷入口（`data-pcb-edit-quick`，选了首个 done 且有 color_regions 的 item；不必滚到详情底部才看到按钮）；② `/pcb/file` 对 `JobService.isKnownImagePath`（任务 source / request.image）放行 allowRoots 外的原图，修复成品图库原图缩略图 403 裂图（未知越界路径仍 403）。 |
 | （本次） | 图像编辑模块：`pcb_paint/editor.py` + `EditorService` + `/pcb/edit`(GET/PUT) + `/pcb/edit/suggest` + 全屏 `ImageEditor`（运行记录 → ✎ 图像编辑）。生成色区 ↔ PCB 色卡一对多绑定（`bindings`，任意多对多，至少一个）；`strokes` 柳叶笔/圆头笔/橡皮从 `base_labels.png` 重放；`transitions` 波点过渡按 `dA-dB` 距离场 + 两交接层灰度亮度做阈值点阵（dotSize/pitch/angle/gradient 可调），支持沿边界自动建议与矩形框选；手工编辑删除旧 SVG/manifest（只重渲 PNG，不重新生图）；生成参数页加「让模型标出过渡区」提示词附加开关；新增 `tests/test_editor.py`（7 项），UI E2E 19/19；526 passed, 1 skipped。 |
 | （本次） | 色卡勾选框：每个色卡 5 个色号前加 checkbox（默认全选，至少留一种颜色）；`PcbPalette.enabled` + `PaletteLibrary.set_enabled` + `PUT /pcb/palettes {slug,field,enabled,expectedRevision}`；`render_outputs` 对部分停用按绘制顺序跳过该颜色（取消基材 → 5 色变 4 色，分层变透明；mask 停用回落 Lab 最近启用色）；`color_regions.disabled_roles` 标注；JobService 幂等键加入色号库文件哈希，勾选后同参数会新开任务；新增 `tests/test_enabled_colors.py`，519 passed, 1 skipped。 |
 | （本次） | 平涂风格提示词：逐张反推 `D:\Pictures\平涂风格` 的 23 张参考图并汇总到 `docs/style-prompts/平涂风格.md`；把 `FREE_COLOR_PROMPT` 重写为「现代二次元平涂插画海报」共性（硬边大色块 + 清晰线稿/无描边块面 + 成束长发 + 平面海报背景 + 限量配色 + 强剪影），保留原图约束与自由五色；`JobService.PIPELINE_REVISION` 升到 `flat-anime-v2`；新增文档同步/23 张覆盖率测试，514 passed, 1 skipped。 |

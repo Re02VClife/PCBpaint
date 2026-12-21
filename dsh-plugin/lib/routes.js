@@ -1,7 +1,8 @@
 /** HTTP 路由层（/pcb 前缀）：只做方法/参数校验，业务全部转给 Service。 */
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, realpath, stat } from 'node:fs/promises'
 import { extname } from 'node:path'
 
+import { PathDenied } from './security/path-guard.js'
 import { handleError, HttpError, ok, readJsonBody, readRawBody, requireMethod } from './security/request-validator.js'
 
 const CONTENT_TYPES = {
@@ -18,7 +19,20 @@ const CONTENT_TYPES = {
 const IMAGE_EXT = ['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.heic', '.heif']
 
 async function sendFile(res, services, path) {
-  const real = await services.paths.check(path, { extensions: IMAGE_EXT })
+  let real
+  try {
+    real = await services.paths.check(path, { extensions: IMAGE_EXT })
+  } catch (error) {
+    // 单张原图可能来自允许根目录之外（文件选择器选的 D:\Pictures\ai\…）。
+    // 只放行任务记录里真实出现过的 source / request.image，其他越界路径照旧 403。
+    const knownSource = error instanceof PathDenied && services.jobs?.isKnownImagePath?.(path) === true
+    if (!knownSource || !IMAGE_EXT.includes(extname(String(path)).toLowerCase())) throw error
+    try {
+      real = await realpath(path)
+    } catch {
+      throw new HttpError(404, 'not_found', '原图文件不存在')
+    }
+  }
   const info = await stat(real)
   if (!info.isFile()) throw new HttpError(404, 'not_a_file', '不是文件')
   if (info.size > 20 * 1024 * 1024) throw new HttpError(413, 'file_too_large', '文件超过 20MB')

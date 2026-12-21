@@ -23,7 +23,7 @@
 | GET | `/pcb/workflows` | 工作流白名单节点 + 映射校验 |
 | GET | `/pcb/gallery?kind=source\|generated\|final` | 图库索引 |
 | GET | `/pcb/comfy` | ComfyUI 探活 |
-| GET | `/pcb/file?path=...` | 图片字节（仅允许根目录内图片扩展名） |
+| GET | `/pcb/file?path=...` | 图片字节（允许根目录内图片扩展名；另放行任务记录里真实出现过的 source / request.image） |
 | POST | `/pcb/open` | 在资源管理器中打开/选中 `{path, select}` |
 | POST | `/pcb/import` | 上传图片二进制，落盘到 `stateDir/imports/`，返回绝对路径 |
 | POST | `/pcb/run` | 创建任务，返回 `{jobId, status, outDir}` |
@@ -103,7 +103,7 @@ worker 用确定性的 Lab k-means 找出 5 个主色区并自动匹配到 5 个
 
 ## 图像编辑模块（`/pcb/edit`）
 
-生成完成后，从运行记录的作品点「✎ 图像编辑」进入。它只重渲 PNG，不会重新调用 ComfyUI，也
+生成完成后，从运行记录任务行右上角的「✎ 编辑」（或选中任务后详情底部的「✎ 图像编辑」）进入。它只重渲 PNG，不会重新调用 ComfyUI，也
 不改 `_work/generated.png`。编辑状态存在 `<outDir>/_work/editor/`：
 `state.json` + `base_labels.png`（基线色区图）+ `labels.png`（当前色区图）。
 
@@ -170,6 +170,8 @@ body `{outDir, band?, limit?}`。对当前色区图里相邻的色区对，按 `
 - 请求由 `EditorService` 写临时 `--request-file` 后调 `python -m pcb_paint edit-apply`；错误消息走
   `HttpError(400, 'edit_failed', ...)`。body 仍受全局 `requestBodyLimitBytes`（默认 1MB）限制。
 - 手工编辑不会写 EDA/矢量制造文件，只是 PNG 成品预览；重新生成制造终稿需从干净生成稿走原有 pipeline。
+- `/pcb/file` 对**任务记录中真实出现过的** `item.source` / `request.image` 放行（即使它在 `allowRoots` 之外，
+  例如单张文件选择器选的 `D:\Pictures\ai\…`），用于运行记录详情与图库成品组的原图缩略图；其他越界路径仍 403。
 
 ## `PUT /pcb/prompts` 参数
 
